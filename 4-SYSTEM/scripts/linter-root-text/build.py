@@ -289,3 +289,30 @@ def write_edition_output(path, doc_info, items):
         }
     out_path.write_text(json.dumps(result, ensure_ascii=False, indent=2), encoding="utf-8")
     return out_path, person_warnings, resolved_author
+
+
+def write_transliteration_output(path, items, info):
+    """file_type: transliteration -> output/<stem>.lint.json with a `transliteration`
+    block (script, transliteration_of, phonetics_for, root ids) and no text_input:
+    a transliteration is an edition of the root text, not a text of its own."""
+    OUTPUT_DIR.mkdir(parents=True, exist_ok=True)
+    stem = path.stem
+    timestamp = datetime.now(timezone.utc).isoformat()
+    errors = [m for l, m in items if l == "ERROR"]
+    infos = [m for l, m in items if l == "INFO"]
+    warns = [m for l, m in items if l == "WARN"]
+    result = {
+        "status": "error" if errors else "ok",
+        "source": _relative_source(path),
+        "validated_at": timestamp,
+        "file_type": "transliteration",
+    }
+    if errors:
+        result["error_count"] = len(errors)
+        result["errors"] = errors
+    result["notes"] = infos
+    result["warnings"] = warns
+    result["transliteration"] = info
+    out_path = OUTPUT_DIR / (f"{stem}.lint.errors.json" if errors else f"{stem}.lint.json")
+    out_path.write_text(json.dumps(result, ensure_ascii=False, indent=2), encoding="utf-8")
+    return out_path
