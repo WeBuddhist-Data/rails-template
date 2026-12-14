@@ -14,7 +14,7 @@ The vault uses a four-stage pipeline:
 0-INBOX/          scratch / not authoritative
 1-SOURCES/        human-produced ground truth (read-only)
 2-RAILS/          original-language descriptive context (primary work area)
-3-TRANSFORMATIONS/ AI-generated outputs (three categories)
+3-TRANSFORMATIONS/ AI-generated outputs (four categories)
 4-SYSTEM/         guidelines, skills, templates (read-only)
 ```
 
