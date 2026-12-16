@@ -83,6 +83,7 @@ Authority comes from the human commentary tradition, never from the LLM's parame
   scripts/      # standalone scripts not bundled inside a skill
   Pipelines/    # optional: multi-stage programs with their own code and CLI
                 # (installed and run, not invoked as skills)
+AI_translation/ # optional: working files of the `translation-pipeline` skill
 ```
 
 The `2-RAILS/` subfolders marked *optional* exist only in vaults that run the corresponding pipeline. A skill whose input folder does not exist in this vault says so and stops — it never invents a location.
@@ -454,11 +455,13 @@ Skills are reusable, step-by-step procedures stored in `4-SYSTEM/Skills/`. Each 
 | Build the bilingual glossary chain | `bilingual-glossary` |
 | Build an interlinear gloss | `interlinear-gloss` |
 | Extract keywords and build the source-term registry | `keyword-extract` |
+| Extract the keywords of an English draft, per block ID | `keyword-extractor` |
 | Extract term definitions from commentaries | `term-definition` · `term-localization` |
 | Extract a commentary's claims | `commentary-claims` |
 | Map a commentary onto the spine | `spine-map` |
 | Consolidate claims into topic pages | `claims-consolidate` |
 | **Transformations** | |
+| Translate a whole text into a language, from first draft to upload | `translation-pipeline` |
 | Machine-baseline translation | `machine-translate` |
 | Zero-shot translation draft | `zeroshot-translate` |
 | Audience-graded, termbase-locked translation | `graded-translate` |

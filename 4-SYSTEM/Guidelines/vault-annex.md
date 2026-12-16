@@ -167,6 +167,26 @@ The default for every [language] source is `-[default-tag]`.
 
 ---
 
+## 7a. Translation pipeline — *optional, only if this vault runs `translation-pipeline`*
+
+[The `translation-pipeline` and `keyword-extractor` skills work for any root and target language. Record here what belongs to this vault. The pipeline translates straight from the root text, so also record it in §6a. Delete this section if the vault does not use it.]
+
+- **Root:** `<root>` = `[root language in lower case, e.g. pali]`; `<text>` = `[file names of the root texts, without .md]`.
+- **Tracks:** `3-TRANSFORMATIONS/Translations/[track folder pattern]/`.
+- **Frontmatter:** `translator: [name and library id]`.
+- **Profiles in use:** `[plain | children | scholars | this vault's own]`.
+- **Short forms the user has decided** (every other one is asked for):
+
+  | Root text | [Language 1] | [Language 2] |
+  | --------- | ------------ | ------------ |
+  | `[sign]` | `[how it is written]` | `[how it is written]` |
+
+- **Standing terms by language:** [decisions that hold for every text].
+- **Names of the editions** in variant notes: [abbreviation → name, per language].
+- **Python with `yake`:** [which one has it].
+
+---
+
 ## 8. Where to look next
 
 - [`0-VAULT-Structure.md`](0-VAULT-Structure.md) — the architecture in full.

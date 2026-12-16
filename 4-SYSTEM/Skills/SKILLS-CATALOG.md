@@ -253,6 +253,10 @@ Builds and maintains the glossary chain end to end: extract every source keyword
 Extracts ranked, domain-specific keywords, maps each occurrence back to its source-language term, and builds the **source-term registry** — one canonical lemma per concept with every variant grouped under it. This is the vocabulary-standardisation step every consistent termbase depends on.
 → [`keyword-extract/SKILL.md`](keyword-extract/SKILL.md)
 
+### `keyword-extractor`
+Runs three scripts on an English draft translation and lists the keywords of every block. English only; it is step 3 of `translation-pipeline`. To rank a corpus or build the source-term registry, use `keyword-extract`.
+→ [`keyword-extractor/SKILL.md`](keyword-extractor/SKILL.md)
+
 ### `term-definition`
 Extracts verbatim definitions of key terms from the commentaries, using each source language's own definitional markers.
 → [`term-definition/SKILL.md`](term-definition/SKILL.md)
@@ -300,6 +304,10 @@ The article pipeline: classify each queued term as a standalone subject, section
 ## 10. Transformations — translation
 
 **Lock the vocabulary before translating anything that will be published.** A machine or zero-shot output is a first look, not a release candidate.
+
+### `translation-pipeline`
+Translates one whole text into one language, from first draft to library, for any root and target language: split, draft, keywords, keyword map, word senses, termbase, final translation, review, merge, notes, subtitle copy, upload. English comes first, because the keyword extractor only works on English. The user approves a sample, the termbase, the fixes and each upload. Guides, scripts and audience profiles are in its folder; working files go to `AI_translation/`.
+→ [`translation-pipeline/SKILL.md`](translation-pipeline/SKILL.md)
 
 ### `zh-track-prompt`
 Builds or revises the Chinese-only system prompt of a Chinese translation track, section by section, as a bilingual draft with the user.
