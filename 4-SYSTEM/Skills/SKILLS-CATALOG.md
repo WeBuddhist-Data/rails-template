@@ -398,8 +398,16 @@ Marks subtitle cut points (` ↩️`) in a root text (the root is the base), giv
 → [`subtitle-markers/SKILL.md`](subtitle-markers/SKILL.md)
 
 ### `library-upload`
-Keeps the library in step with the vault, per environment (dev, prod, …): each note's state, then push what is missing, patch what changed in place, re-segment under a developer gate, delete annotations or alignments, verify — for root texts, translations and commentaries (text, edition, table of contents, yigchungs, durchens, footnotes, alignment), transliterations (an edition of the root's text, segment by block id) and audio (audio, recordings, cues). Payloads come from the vault's own linter and parser. Plans first; nothing is sent without explicit confirmation. The root goes first: its translations and commentaries need its ids. `push --no-segmentation` creates a text and its edition (metadata + content) before its segmentation is final.
+Keeps the library in step with the vault, per environment (dev, prod, …): each note's state, then push what is missing, patch what changed in place, re-segment under a developer gate, delete annotations or alignments, verify — for root texts, translations and commentaries (text, edition, table of contents, yigchungs, durchens, footnotes, alignment), transliterations (an edition of the root's text, segment by block id) and audio (audio, recordings, cues). Payloads come from the vault's own linter and parser. Plans first; nothing is sent without explicit confirmation. The root goes first: its translations and commentaries need its ids. `push --no-segmentation` creates a text and its edition (metadata + content) before its segmentation is final. Phonetics notes of `file_type: edition` can also be re-segmented (`transliteration replace`).
 → [`library-upload/SKILL.md`](library-upload/SKILL.md)
+
+### `segment-mapping`
+Shows how a text's old segments on the library map onto the note's new ones (each old segment to at most one new), with their ids and references, before or after a re-segmentation; also renumbers a text's segments to its root's. `library-upload` uses the same map in `replace`.
+→ [`segment-mapping/SKILL.md`](segment-mapping/SKILL.md)
+
+### `segment-id-remap`
+Sends finished id maps to the WeBuddhist studio, so its bookmarks, plans, tags and play times follow the new ids: segment id maps after a re-segmentation, and edition id maps after a phonetics edition was deleted and created again. Dry run first.
+→ [`segment-id-remap/SKILL.md`](segment-id-remap/SKILL.md)
 
 ### `convert-audio`
 Converts WAV/AIFF recordings to AAC .m4a (about 24× smaller, exactly the same length) on Windows or macOS with nothing to install, so they fit the library's upload limit.

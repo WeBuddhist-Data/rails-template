@@ -13,12 +13,13 @@ _WYLIE_RE = __import__('re').compile(r"'[a-zA-Z]")
 
 
 def _relative_source(path):
-    """Return path relative to cwd (project root), using forward slashes."""
-    resolved = path.resolve()
+    """Return path relative to the vault root, using forward slashes. A file outside the vault gives its
+    name only: the output is committed, so it must never hold a path of someone's computer."""
+    resolved = Path(path).resolve()
     try:
-        return resolved.relative_to(Path.cwd().resolve()).as_posix()
+        return resolved.relative_to(Path(__file__).resolve().parents[3]).as_posix()
     except ValueError:
-        return Path(path).as_posix()
+        return resolved.name
 
 def _title_lang_key(data):
     """Key for title/alt_titles: the text's own language code, as-is.
