@@ -190,6 +190,10 @@ Adds block IDs so every verse, prose block and heading can be cited and transclu
 Inserts root-verse transclusion links into a commentary or a second version of the root text, placing each one where the verse becomes relevant: before a whole segment (never inside one), after a heading (never before one), full vault-relative path, one blank line on each side.
 → [`transclusion/SKILL.md`](transclusion/SKILL.md)
 
+### `tibetan-segment`
+Segments a Tibetan liturgical text into chantable units — stanzas of 4 lines (3/5/6 where a refrain, meter change or the sense requires), verse and prose told apart by the printed shads (། ། verse, one ། prose), prose and small print on one line per segment and split only past 65–70 syllables, opening words such as ཨེ་མ་ཧོ༔ joined to the first verse line, Sanskrit transclusions carried along, whole mantras, and every instruction, note and colophon in `<small>` (always a segment of its own, even a short ལན་གསུམ།), a closing title …རྫོགས་སོ། kept in the size the book prints it. Also lays out the translation and the transliteration in the same segments (`align`), and renews the block IDs of a hand-edited file without changing its segments (`renumber`). Writes a segmented copy, a review report and an old→new ID map to `0-INBOX/temp/`; the source is replaced only on human confirmation.
+→ [`tibetan-segment/SKILL.md`](tibetan-segment/SKILL.md)
+
 ---
 
 ## 5. Metadata and frontmatter
