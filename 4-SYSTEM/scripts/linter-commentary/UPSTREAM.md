@@ -26,3 +26,4 @@ Same notes as linter-root-text on `output/` and on the two helper scripts the wa
 ## Template changes
 
 - 2026-11-17: **a heading is a block of its own** (`validate.py`, `_glued_heading()`). Same change as linter-root-text: a heading with text, a transclusion or another heading on the line next to it is an ERROR, where the parser used to drop the text or the heading silently. Offer it back to Nalanda-texts-rails.
+- 2026-12-31: **a second copy** is in the `library-upload` skill (`scripts/tools/`), kept identical by `4-SYSTEM/scripts/copy-tools.py`. Both write to `4-SYSTEM/scripts/linter-commentary/output/`. The person lookup by name (`lookup.py`, BDRC, `rdflib`) is gone; `persons.py` checks that a person or AI named by an id exists.

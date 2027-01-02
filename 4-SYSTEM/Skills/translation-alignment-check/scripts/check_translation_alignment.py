@@ -2,7 +2,7 @@
 """check_translation_alignment.py — prove that every translation mirrors its root text, structurally.
 
 No API calls unless --live. Reads the root note and every translation note with
-the SAME parser the uploader uses (4-SYSTEM/scripts/parser-root-text/parser.py),
+the SAME parser the uploader uses (library-upload's parser-root-text),
 so what is compared is exactly what would be uploaded:
 
   per note        segments (references, order, type, LINE COUNT per segment),
@@ -36,19 +36,53 @@ import os
 import pathlib
 import re
 import sys
+import urllib.error
 import urllib.request
 
-# The skill folder ships its own parser, so the script works wherever the skill
-# is installed. VAULT is only used to resolve the default translation glob.
+# VAULT is used to resolve the default translation glob and, without library-upload, to find the parser.
 SKILL_DIR = pathlib.Path(__file__).resolve().parent
 VAULT = pathlib.Path(os.environ.get("VAULT_ROOT", pathlib.Path.cwd()))
-PARSER = SKILL_DIR / "parser-root-text/parser.py"
-# Payloads: $PAYLOAD_DIR, else the vault's shared parser output (what library-upload builds,
-# one folder per note), else this skill's own parser output.
-_SHARED_OUT = VAULT / "4-SYSTEM" / "scripts" / "parser-root-text" / "output"
-PAYLOAD_DIR = pathlib.Path(os.environ.get(
-    "PAYLOAD_DIR", _SHARED_OUT if _SHARED_OUT.is_dir() else SKILL_DIR / "parser-root-text/output"))
+UPLOAD = SKILL_DIR.parents[1] / "library-upload" / "scripts"
+
+
+def tools():
+    """-> (folder of the linters and parsers, output folder of parser-root-text): the ones library-upload uses, so
+    the two cannot drift apart; without that skill, the vault's own in 4-SYSTEM/scripts/."""
+    sys.path.insert(0, str(UPLOAD))
+    try:
+        from webuddhist import vault
+        return vault.TOOLS, vault.output_of("parser-root-text")
+    except (Exception, SystemExit):
+        own = VAULT / "4-SYSTEM" / "scripts"
+        return own, own / "parser-root-text" / "output"
+    finally:
+        sys.path.remove(str(UPLOAD))
+
+
+TOOLS, OUTPUT = tools()
+PARSER = TOOLS / "parser-root-text" / "parser.py"
+if not PARSER.is_file():
+    sys.exit(f"no parser at {PARSER}: this vault needs the library-upload skill (from rails-template)")
+# Payloads: $PAYLOAD_DIR, else what library-upload builds with that parser (one folder per note).
+PAYLOAD_DIR = pathlib.Path(os.environ.get("PAYLOAD_DIR", OUTPUT))
 BASE = os.environ.get("WEBUDDHIST_API_BASE", "https://library.webuddhist.com").rstrip("/")
+
+
+def api_key():
+    """$WEBUDDHIST_API_KEY, else the key library-upload uses for this address, from the git-ignored .env.
+    A key is only ever sent to its own environment. Never printed."""
+    if os.environ.get("WEBUDDHIST_API_KEY"):
+        return os.environ["WEBUDDHIST_API_KEY"]
+    scripts = str(UPLOAD)
+    sys.path.insert(0, scripts)
+    try:
+        from webuddhist import envs
+        return envs.key_for(BASE)
+    except (Exception, SystemExit):       # no library-upload skill in this vault
+        return None
+    finally:
+        sys.path.remove(scripts)
+
 TRANS_RE = re.compile(r"!\[\[.*?#\^([A-Za-z0-9-]+)\]\]")
 
 
@@ -100,11 +134,12 @@ def shape(tree):
 
 def analyse(P, path):
     fm, body = P._read_source(pathlib.Path(path))
+    body, notes, _ = P.durchen.split_definitions(body)        # footnote definitions are no blocks, as in the parser
     blocks = P._extract_blocks(body)
     doc_default = "verse"
     if fm.get("file_type") == "translation":
         doc_default = "verse"      # root-text translations; commentary translations are not in scope
-    content, segs, headings = P._build_content_and_segmentation(blocks, doc_default)
+    content, segs, headings = P._build_content_and_segmentation(blocks, doc_default, notes)[:3]
     info = {
         "path": str(path), "fm": fm,
         "content": content, "segs": segs, "headings": headings,
@@ -140,8 +175,8 @@ def analyse(P, path):
 def live_root(edition_id):
     def get(url):
         req = urllib.request.Request(url, headers={k: v for k, v in {
-            "X-API-Key": os.environ.get("WEBUDDHIST_API_KEY", ""),
-            "X-Application": os.environ.get("WEBUDDHIST_APP", "")}.items() if v})
+            "X-API-Key": api_key(),
+            "X-Application": os.environ.get("WEBUDDHIST_APP") or "webuddhist"}.items() if v})
         with urllib.request.urlopen(req, timeout=60) as r:
             return json.loads(r.read().decode("utf-8"))
     refs, off = [], 0

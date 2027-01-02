@@ -143,10 +143,10 @@ def send_one(p, ctx, want_map):
     mpath.parent.mkdir(parents=True, exist_ok=True)
     mpath.write_text(json.dumps(doc, ensure_ascii=False, indent=1), encoding="utf-8")
 
-    c.delete(f"/v2/editions/{eid}/segmentation")
+    c.routes.delete_segmentation(eid)
     doc["status"] = "segmentation deleted"
     mpath.write_text(json.dumps(doc, ensure_ascii=False, indent=1), encoding="utf-8")
-    c.post(f"/v2/editions/{eid}/segmentation", {"segments": new_raw}, timeout=300)
+    c.routes.post_segmentation(eid, {"segments": new_raw})
     back = T._segments(c, eid)
     if [(str(s["reference"]), [(l["start"], l["end"]) for l in s["lines"]]) for s in back] != \
             [(s["reference"], [(l["start"], l["end"]) for l in s["lines"]]) for s in new_raw]:
@@ -160,11 +160,7 @@ def send_one(p, ctx, want_map):
     after, dropped = [], []
     for a in doc["alignments_before"]:
         pairs, lost = segmap.remap_pairs([tuple(x) for x in a["pairs"]], rmap, a["side"])
-        c.put(f"/v2/editions/{a['source']}/alignments/{a['target']}",
-              {"alignments": [{"source_segment_reference": s, "target_segment_reference": t} for s, t in pairs]},
-              timeout=300)
-        if set(T._pairs(c, a["source"], a["target"])) != set(pairs):
-            raise ApiError(f"alignment {a['source']} -> {a['target']} read back differs")
+        T.resend_alignment(c, a, pairs)
         after.append({**a, "pairs": [list(x) for x in pairs]})
         dropped += [list(x) for x in lost]
 

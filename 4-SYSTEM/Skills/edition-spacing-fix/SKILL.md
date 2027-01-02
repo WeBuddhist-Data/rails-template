@@ -38,7 +38,7 @@ toc     <map> --fix T001 [--execute]    rebuild a TOC with fixed titles; spans r
 | Input | Description | Required |
 |---|---|---|
 | **Uploaded note** | The vault file of the published text; its frontmatter must carry `edition_id` (and `text_id` for the title check). E.g. `1-SOURCES/Translations/<file>.md` | yes |
-| **Credentials** | `WEBUDDHIST_API_KEY` (and optionally `WEBUDDHIST_API_BASE`, `WEBUDDHIST_APP`) in the environment, from the git-ignored `4-SYSTEM/scripts/.env`: `set -a; source 4-SYSTEM/scripts/.env; set +a`. Never print, pass on the command line, or commit a key | for every command that touches the API |
+| **Credentials** | Read by the script from the git-ignored `.env`, as `library-upload` does (or `WEBUDDHIST_API_KEY` in the environment). The address is `WEBUDDHIST_API_BASE`: dev by default, `https://library-prod.webuddhist.com` for prod. Never print, pass on the command line, or commit a key | for every command that touches the API |
 | **Word list** | The system dictionary (`/usr/share/dict/words`). Without it `word_join` detection is off and the scan says so | for `word_join` |
 | **User reports** | Any specific error a reader reported (segment + text). Check it appears in the mapping; if the detector missed it, record it with `add` | when there are reports |
 
@@ -122,7 +122,6 @@ Detector categories:
 ### Step 1 — Scan (read-only)
 
 ```bash
-set -a; source 4-SYSTEM/scripts/.env; set +a
 python3 4-SYSTEM/Skills/edition-spacing-fix/scripts/spacing_fix.py scan "<uploaded note>"
 ```
 

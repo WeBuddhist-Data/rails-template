@@ -2,6 +2,8 @@
 from __future__ import annotations
 
 import json
+import os
+import threading
 import time
 import urllib.error
 import urllib.request
@@ -20,6 +22,25 @@ class ApiError(RuntimeError):
 class Client:
     def __init__(self, env: Env):
         self.env = env
+        self._lock = threading.RLock()
+        self._spec = self._routes = None
+        os.environ["VAULT_API_ENV"] = env.name      # the linters this run starts check persons against this library
+
+    def spec(self) -> dict:
+        """The environment's OpenAPI document, read once per run."""
+        with self._lock:
+            if self._spec is None:
+                self._spec = self.get("/openapi.json")
+            return self._spec
+
+    @property
+    def routes(self):
+        """The API version this environment runs (routes.py), found out once per run."""
+        with self._lock:
+            if self._routes is None:
+                from .routes import detect
+                self._routes = detect(self)
+            return self._routes
 
     def call(self, method, path, body=None, ctype=None, timeout=60):
         """-> parsed JSON (or None for an empty body). Raises ApiError. GETs retry twice on network errors."""

@@ -28,7 +28,7 @@ States (a note can have several):
   duplicate           the root already has a transliteration with this script and this exact
                       content (another note, or one made outside the vault): not created twice
   content-patchable   content differs and can be patched in place, every boundary kept -> update --only content
-  resegment-needed    boundaries differ                                         -> ask a developer
+  resegment-needed    boundaries differ                                         -> replace (developer only)
   stale               the root's content changed after this was made           -> check, then update --only confirm
   script-differs / phonetics_for-differs / root-differs   set only at creation                         -> ask a developer
   yigchungs|durchens|footnotes-missing / -differs / -extra                    -> push / update --only <kind>
@@ -65,7 +65,7 @@ FIX = {
     "refs-not-in-root": "fix the note: its block ids must be the root's",
     "duplicate": "nothing to send: already on the root (check the edition named)",
     "content-patchable": "update --only content",
-    "resegment-needed": "ask a developer (no re-segmentation for transliterations yet)",
+    "resegment-needed": "replace (developer only: every segment gets a new id, the edition id stays)",
     "stale": "check the note against the changed root, then update --only confirm",
     "script-differs": "set only at creation: ask a developer",
     "phonetics_for-differs": "set only at creation (no edition metadata PATCH): ask a developer",
@@ -81,6 +81,8 @@ for _a in ANNOTATIONS:
     FIX[f"{_a}-extra"] = f"update --only {_a} (ask first)"
 NO_WRITE = ("blocked", "gone", "root-not-on-env", "waiting-for-root", "refs-not-in-root", "duplicate", "script-differs", "root-differs")
 
+NO_REPLACE = NO_WRITE + ("new", "maps-missing")
+
 
 @dataclass
 class Ctx(T.Ctx):
@@ -94,7 +96,7 @@ class Ctx(T.Ctx):
 
 def edition_fields(client):
     try:
-        spec = client.get("/openapi.json")
+        spec = client.spec()
         return set(spec["components"]["schemas"]["EditionInput"]["properties"])
     except (ApiError, KeyError, TypeError):
         return None
@@ -204,8 +206,8 @@ def _fetch(it, ctx):
         # Two languages' phonetics can be identical (e.g. en and vi): `phonetics_for` tells them apart.
         content = it.p["edition"]["content"]
         pf = str(it.p["edition"].get("metadata", {}).get("phonetics_for") or "")
-        for ed in items(c.get(f"/v2/editions/{it.root_ids[1]}/transliterations?script={_script(it)}")):
-            if (ed.get("phonetics_for") or "") != pf:
+        for ed in c.routes.transliterations(*it.root_ids):
+            if not c.routes.same_reader(ed, pf, _script(it)):
                 continue
             if c.get(f"/v2/editions/{ed['id']}/content") == content:
                 it.twin_id = ed["id"]
@@ -244,10 +246,12 @@ def _classify(it, ctx):
     if m.get("type") != "transliteration":
         f["gone"] = f"edition {it.edition_id} is a {m.get('type')!r} edition, not a transliteration"
         return
+    routes = ctx.client.routes
     if (m.get("script") or "") != _script(it):
         f["script-differs"] = f"{m.get('script')!r} on {ctx.env.name}, {_script(it)!r} in the note"
     want_pf = str(it.p["edition"].get("metadata", {}).get("phonetics_for") or "")
-    if (ctx.edition_fields is None or "phonetics_for" in ctx.edition_fields) and (m.get("phonetics_for") or "") != want_pf:
+    if (ctx.edition_fields is None or "phonetics_for" in ctx.edition_fields) and not routes.same_reader(
+            {**m, "script": _script(it)}, want_pf, _script(it)):
         f["phonetics_for-differs"] = f"{m.get('phonetics_for')!r} on {ctx.env.name}, {want_pf!r} in the note"
     src = m.get("transliteration_of") or {}
     if src.get("edition_id") != it.root_ids[1]:
@@ -457,8 +461,45 @@ def plan_update(states, ctx, only):
 
 
 def plan_replace(states, ctx):
-    raise SystemExit("transliteration replace: not supported yet (no re-segmentation for transliterations); "
-                     "ask a developer")
+    """Re-segment an edition in place (blocks added, removed or cut differently), with text.py's steps (Rule 5).
+    The edition id stays, every segment gets a new id. Nothing renders a transliteration, so its own
+    segmentation can be deleted while the root and the other transliterations stay as they are."""
+    plans = []
+    for it in states:
+        f, p = it.flags, NotePlan(title=it.title, link=it.link)
+        begun = bool((ctx.ledger.get(it.key) or {}).get("resegmenting"))
+        bad = next((k for k in NO_REPLACE if k in f), None)
+        if not bad and not begun and "resegment-needed" not in f and "segmentation-missing" not in f:
+            continue
+        eid = it.edition_id
+        if bad:
+            p.problem = f"{bad}: {f[bad]}"
+        elif not ctx.dev:
+            p.problem = "only a developer may re-segment a sent transliteration (--dev): every segment gets a new id"
+        else:
+            m = T.segment_map(it, ctx) if it.live_segs else None
+            n = len(it.p["edition"]["segmentation"]["segments"])
+            p.steps.append(Step("segment map + snapshot  ("
+                                + (m["summary"] if m else "no live segmentation: the saved map is used") + ")",
+                                lambda it=it: T._map_snapshot(it, ctx)))
+            if it.live_segs:
+                p.steps.append(Step(f"DELETE /v2/editions/{eid}/segmentation  ({len(it.live_segs)} segments)",
+                                    lambda it=it: T._reseg_delete(it, ctx)))
+            p.steps.append(Step(f"PATCH /v2/editions/{eid}/content  (one REPLACE of the whole content, if it differs)",
+                                lambda it=it: T._reseg_content(it, ctx)))
+            p.steps.append(Step(f"POST /v2/editions/{eid}/segmentation  ({n} segments)",
+                                lambda it=it: T._reseg_post(it, ctx)))
+            p.steps.append(Step("record the new segment ids in the map (old id -> new id)",
+                                lambda it=it: T._map_new_ids(it, ctx)))
+            p.steps.append(Step("PUT every dropped alignment again, if there was one",
+                                lambda it=it: T._map_alignments(it, ctx)))
+            for a in ANNOTATIONS:
+                if it.p.get(a) or (getattr(it, "live_ann", None) or {}).get(a):
+                    p.steps.append(Step(f"sync {a} on {eid}", lambda it=it, a=a: T._sync_annotations(it, ctx, a)))
+            if "stale" in f:
+                p.steps.append(Step(f"POST /v2/editions/{eid}/transliteration/confirm", lambda it=it: _confirm(it, ctx)))
+        plans.append(p)
+    return plans
 
 
 def plan_delete(states, ctx, only):

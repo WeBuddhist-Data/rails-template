@@ -3,6 +3,7 @@
 
 from __future__ import annotations
 
+import os
 import json
 import re
 import sys
@@ -11,7 +12,11 @@ from pathlib import Path
 import durchen
 
 
-OUTPUT_DIR = Path(__file__).parent / "output"
+# The vault: $VAULT_ROOT, else the folder that holds the 4-SYSTEM this file is in. The tool is kept twice, here in
+# 4-SYSTEM/scripts/ and as an identical copy in the library-upload skill; both write to 4-SYSTEM/scripts/<tool>/output/.
+VAULT = Path(os.environ["VAULT_ROOT"]).resolve() if os.environ.get("VAULT_ROOT") else next(
+    (d.parent for d in Path(__file__).resolve().parents if d.name == "4-SYSTEM"), Path.cwd())
+OUTPUT_DIR = VAULT / "4-SYSTEM" / "scripts" / Path(__file__).resolve().parent.name / "output"
 
 
 def _out_dir(stem):
@@ -64,6 +69,9 @@ def _is_empty(value):
     return False
 
 
+_SUBTITLE_MARK_RE = re.compile(" ?\u21a9\ufe0f?")
+
+
 def _read_source(path):
     try:
         import yaml
@@ -74,7 +82,9 @@ def _read_source(path):
     if not m:
         raise ValueError("no YAML properties found")
     data = yaml.safe_load(m.group(1)) or {}
-    body = text[m.end():]
+    # Subtitle markers (" ↩️", subtitle-markers skill) stay in the notes and are never part of
+    # a text: dropped here, so the edition, TOC and alignment are those of the unmarked note.
+    body = _SUBTITLE_MARK_RE.sub("", text[m.end():])
     return data, body
 
 

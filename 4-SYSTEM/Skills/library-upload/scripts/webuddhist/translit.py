@@ -185,8 +185,7 @@ def _assess(it: Item, ctx):
     it.ids = dict(ctx.ledger.get(it.key) or {})
     if not it.ids.get("edition_id") and ctx.env.name == FRONTMATTER_ENV and not rec.get("deleted"):
         it.ids = FM.ids(it.path)            # (after a delete the frontmatter still holds the deleted id)
-    mine = [e for e in items(c.get(f"/v2/editions/{reid}/transliterations"))
-            if e.get("script") == it.script and e.get("phonetics_for") == it.reader]
+    mine = [e for e in c.routes.transliterations(tid, reid) if c.routes.same_reader(e, it.reader, it.script)]
     eid = it.ids.get("edition_id")
     if not eid:
         # A POST can time out after the server has stored the edition: take that one up, never send twice.
@@ -268,7 +267,7 @@ def _post(it, ctx):
     msg = _record(it, ctx, text_id=tid, edition_id=out["id"], aligned_to_edition_id=reid)
     if not _same(it, ctx, out["id"]):
         raise ApiError(f"edition {out['id']} was stored, but it reads back differently")
-    listed = {e["id"] for e in items(ctx.client.get(f"/v2/editions/{reid}/transliterations"))}
+    listed = {e["id"] for e in ctx.client.routes.transliterations(tid, reid)}
     if out["id"] not in listed:
         raise ApiError(f"edition {out['id']} was stored, but the root does not list it")
     return f"edition {out['id']}, {len(it.segments)} segments read back, linked to the root" + msg
@@ -400,13 +399,13 @@ def _delete_problem(it, ctx, named, roots):
     old = rec.get("old_edition_id") or _known_id(it, ctx)
     if not old:
         return None, f"no edition of this note is recorded on {ctx.env.name}", False
-    live = items(ctx.client.get(f"/v2/editions/{it.root_ids[1]}/transliterations"))
+    live = ctx.client.routes.transliterations(*it.root_ids)
     mine = next((e for e in live if e["id"] == old), None)
     if mine is None:
         if rec and ctx.client.get_or_none(f"/v2/editions/{old}") is None and _saved_path(ctx, old).is_file():
             return old, None, True              # the DELETE went through, but the run stopped before recording it
         return old, f"edition {old} is recorded but the root does not list it: check by hand", False
-    if (mine.get("script"), mine.get("phonetics_for")) != (it.script, it.reader):
+    if not ctx.client.routes.same_reader(mine, it.reader, it.script):
         return old, f"edition {old} is {mine.get('script')}/{mine.get('phonetics_for')}, not this note's kind", False
     root_note = set(T._root_refs(it.root_path) or ())
     unknown = [s["reference"] for s in it.segments if s["reference"] not in root_note]
@@ -425,7 +424,7 @@ def _delete_problem(it, ctx, named, roots):
     recs = items(ctx.client.get(f"/v2/editions/{old}/recordings"))
     if recs:
         return old, f"{len(recs)} recording(s) follow this edition: they would have to go first. Not covered", False
-    if items(ctx.client.get(f"/v2/editions/{old}/alignments")):
+    if ctx.client.routes.alignments(old):
         return old, "this edition has alignments, which would be lost: not covered", False
     return old, None, False
 
@@ -495,8 +494,7 @@ def _confirm(it, ctx):
     """Tell the library that this transliteration matches the root as it is now."""
     eid = it.ids["edition_id"]
     ctx.client.post(f"/v2/editions/{eid}/transliteration/confirm", None)
-    live = next((e for e in items(ctx.client.get(f"/v2/editions/{it.root_ids[1]}/transliterations"))
-                 if e["id"] == eid), None)
+    live = next((e for e in ctx.client.routes.transliterations(*it.root_ids) if e["id"] == eid), None)
     if live is None or (live.get("transliteration_of") or {}).get("stale"):
         raise ApiError("confirmed, but the library still lists it as out of date")
     return "the library lists it as matching the root"
@@ -525,11 +523,11 @@ def plan_replace(states, ctx):
                                     + (m["summary"] if m else "no live segmentation: the saved map is used") + ")",
                                     lambda it=it: T._map_snapshot(it, ctx)))
                 if it.live_segs:
-                    p.steps.append(Step(f"DELETE /v2/editions/{eid}/segmentation  ({len(it.live_segs)} segments)",
+                    p.steps.append(Step(f"DELETE {ctx.client.routes.delete_label(eid)}  ({len(it.live_segs)} segments)",
                                         lambda it=it: T._reseg_delete(it, ctx)))
                 p.steps.append(Step(f"PATCH /v2/editions/{eid}/content  (one REPLACE of the whole content, if it "
                                     f"differs)", lambda it=it: T._reseg_content(it, ctx)))
-                p.steps.append(Step(f"POST /v2/editions/{eid}/segmentation  ({len(it.segments)} segments)",
+                p.steps.append(Step(f"POST {ctx.client.routes.post_label(eid)}  ({len(it.segments)} segments)",
                                     lambda it=it: T._reseg_post(it, ctx)))
                 p.steps.append(Step("record the new segment ids in the map (old id -> new id)",
                                     lambda it=it: T._map_new_ids(it, ctx)))

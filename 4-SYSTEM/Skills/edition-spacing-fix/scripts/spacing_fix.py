@@ -36,7 +36,7 @@ the script replays the backend's own span arithmetic (vendored below) over the
 live spans and proves that every line — and every TOC section boundary — comes
 out selecting exactly the expected text. Any disagreement aborts.
 
-Env: WEBUDDHIST_API_KEY, WEBUDDHIST_API_BASE (default https://library.webuddhist.com),
+Env: WEBUDDHIST_API_KEY (else read from the git-ignored .env, as library-upload does), WEBUDDHIST_API_BASE (default https://library.webuddhist.com),
 WEBUDDHIST_APP (default "webuddhist"). Run from the vault root after
 `set -a; source 4-SYSTEM/scripts/.env; set +a`.
 """
@@ -61,6 +61,29 @@ OUT_DIR = VAULT / "0-INBOX" / "temp" / "edition-spacing-fix"
 ALLOWLIST = SKILL_DIR / "references" / "allowlist.txt"
 DICT_PATHS = ("/usr/share/dict/words", "/usr/dict/words")
 BASE = os.environ.get("WEBUDDHIST_API_BASE", "https://library.webuddhist.com").rstrip("/")
+
+
+def _envs():
+    """The library-upload skill's list of environments (envs.py), or None in a vault without that skill."""
+    scripts = str(pathlib.Path(__file__).resolve().parents[2] / "library-upload" / "scripts")
+    sys.path.insert(0, scripts)
+    try:
+        from webuddhist import envs
+        return envs
+    except (Exception, SystemExit):
+        return None
+    finally:
+        sys.path.remove(scripts)
+
+
+def api_key():
+    """$WEBUDDHIST_API_KEY, else the key library-upload uses for this address, from the git-ignored .env.
+    A key is only ever sent to its own environment. Never printed."""
+    if os.environ.get("WEBUDDHIST_API_KEY"):
+        return os.environ["WEBUDDHIST_API_KEY"]
+    envs = _envs()
+    return envs.key_for(BASE) if envs else None
+
 
 # Function words: a run-together word with one of these on either side is
 # almost always two words ("ofthe", "mindto", "upholdit").
@@ -155,7 +178,7 @@ class ApiError(Exception):
 
 def headers():
     h = {"Accept": "application/json", "X-Application": os.environ.get("WEBUDDHIST_APP") or "webuddhist"}
-    key = os.environ.get("WEBUDDHIST_API_KEY")
+    key = api_key()
     if key:
         h["X-API-Key"] = key
     return h
@@ -850,8 +873,8 @@ def cmd_apply(a):
     if not a.execute:
         print("\ndry run: nothing sent. Re-run with --execute after the human confirms.")
         return
-    if not os.environ.get("WEBUDDHIST_API_KEY"):
-        sys.exit("WEBUDDHIST_API_KEY is not set")
+    if not api_key():
+        sys.exit("no API key for this address: set WEBUDDHIST_API_KEY, or add the key to the git-ignored .env")
     print("\n== EXECUTE ==")
     seq = 1 + max([i.get("fixed_seq", 0) for i in m["issues"]] or [0])
     by_id = {i["id"]: i for i in m["issues"]}

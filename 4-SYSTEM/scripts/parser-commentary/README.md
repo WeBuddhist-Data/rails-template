@@ -16,7 +16,7 @@ The parser stops if the file's `file_type` is set to anything other than `commen
 ## Output
 
 ```
-output/
+4-SYSTEM/scripts/parser-commentary/output/
   <stem>/                  # one folder per source file, named after it
     <stem>.text.json        # text_input payload (with commentary_of)
     <stem>.edition.json     # edition metadata, content and segments

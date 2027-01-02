@@ -36,7 +36,7 @@ Correct output is a copy that differs from the original **only** in its transclu
 | **New root** | The root text to align to, in `1-SOURCES/Text/`, with block IDs; it should carry `text_id` (uploaded) so `commentary_of` can be set | yes |
 | **New title** | A title for the copy that is not already a title or alt title of any text in the same language on the library (titles are unique per language; the original keeps its titles) | yes, for `--write` |
 | **Translations** | Optional: translations of the commentary (`file_type: translation`, `root_text:` = the commentary) with the same block IDs, each block transcluding its source block (`![[<commentary>#^X]]`), e.g. machine translations in `3-TRANSFORMATIONS/Translations/`. Each needs its own new unique title | no |
-| **parser-commentary** | The scripts import the commentary parser to read alignments. It is the vault's shared `4-SYSTEM/scripts/parser-commentary/` (the one `library-upload` uses), so keep that skill too; a vault copy under `4-SYSTEM/scripts/` is used first if present | yes |
+| **parser-commentary** | The scripts import the commentary parser to read alignments. It is the one `library-upload` uses, so keep that skill too; without it, the vault's `4-SYSTEM/scripts/parser-commentary/` is used | yes |
 | **Overrides** | Optional JSON `{"<old ref>": ["<new ref>", …]}` replacing the automatic matches for those refs (`[]` = leave unaligned) | no |
 
 If the new title is not given, stop and ask for it. Do not invent one without the human's approval.

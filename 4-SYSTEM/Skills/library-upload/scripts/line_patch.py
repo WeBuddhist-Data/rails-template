@@ -32,17 +32,6 @@ from webuddhist.ledger import Ledger                         # noqa: E402
 from webuddhist.vault import FRONTMATTER_ENV, rel            # noqa: E402
 
 
-def pages(c, path):
-    out, off = [], 0
-    while True:
-        p = c.get(f"{path}?limit=200&offset={off}")
-        items = p if isinstance(p, list) else p.get("items", [])
-        out += items
-        if isinstance(p, list) or not p.get("has_more") or not items:
-            return out
-        off += len(items)
-
-
 def content_of(c, eid):
     x = c.get(f"/v2/editions/{eid}/content")
     return x if isinstance(x, str) else x.get("content")
@@ -76,7 +65,7 @@ def main(argv=None):
     new = p["edition"]["content"]
     seg_new = p["edition"]["segmentation"]["segments"]
     old = content_of(c, eid)
-    seg_old = pages(c, f"/v2/editions/{eid}/segmentation/segments")
+    seg_old = c.routes.segments(eid)
     print(f"{env.name} {eid}: live {len(old)} chars, {len(seg_old)} segments; note {len(new)} chars, {len(seg_new)} segments")
     if [str(s.get("reference")) for s in seg_old] != [str(s.get("reference")) for s in seg_new]:
         sys.exit("segment references differ: this is a real re-segmentation (replace, Rule 6), not a line patch")
@@ -108,7 +97,7 @@ def main(argv=None):
         if (i + 1) % 200 == 0:
             print(f"  sent {i + 1}/{len(ops)}", flush=True)
     live = content_of(c, eid)
-    after = lines_of(pages(c, f"/v2/editions/{eid}/segmentation/segments"))
+    after = lines_of(c.routes.segments(eid))
     print(f"sent {len(ops)} | live content == note: {live == new} | live line spans == note: {after == L_new}")
     print("next: update --only toc, then the annotations, then status")
 

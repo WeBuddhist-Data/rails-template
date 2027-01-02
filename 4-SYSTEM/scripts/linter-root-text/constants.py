@@ -1,6 +1,8 @@
 from __future__ import annotations
+import http.client
 import json
 import os
+import urllib.error
 import urllib.request
 from datetime import datetime, timezone
 from pathlib import Path
@@ -50,42 +52,7 @@ SCHEMA_FIELDS = (
 # WeBuddhist library, whose language list is public and is the one that
 # matters (it carries `ne`, `mr`, …). Override with VAULT_API_BASE if needed.
 _API_BASE = os.environ.get("VAULT_API_BASE", "https://library.webuddhist.com").rstrip("/")
-PERSONS_API = f"{_API_BASE}/v2/persons"
 LANGUAGES_API = f"{_API_BASE}/v2/languages"
-BDRC_SEARCH = "https://autocomplete.bdrc.io/msearch"
-
-BDRC_LABEL_LANGS = {
-    "prefLabel_bo_x_ewts": "bo",
-    "prefLabel_iast": "sa",
-    "prefLabel_pi": "pi",
-    "prefLabel_hani": "lzh",
-    "prefLabel_zh": "lzh",
-    "prefLabel_en": "en",
-    "prefLabel_fr": "fr",
-    "prefLabel_ja": "ja",
-    "prefLabel_mn": "mn",
-    "prefLabel_mn_x_mong": "mn",
-    "prefLabel_ru": "ru",
-}
-BDRC_TTL_LANG_MAP = {
-    "bo": "bo", "bo-x-ewts": "bo", "bo-x-dbu-can": "bo",
-    "sa": "sa", "sa-x-iast": "sa", "sa-x-ewts": "sa",
-    "pi": "pi", "pi-x-iast": "pi",
-    "zh": "lzh", "zh-hant": "lzh", "lzh": "lzh",
-    "en": "en", "fr": "fr", "ja": "ja", "mn": "mn",
-    "mn-x-mong": "mn", "ru": "ru",
-}
-LANG_TO_BCP47 = {
-    "bo":  ["bo", "bo-x-ewts", "bo-x-dbu-can"],
-    "sa":  ["sa-x-iast", "sa"],
-    "pi":  ["pi-x-iast", "pi"],
-    "lzh": ["zh", "zh-hant", "lzh"],
-    "en":  ["en"],
-    "fr":  ["fr"],
-    "ja":  ["ja"],
-    "mn":  ["mn", "mn-x-mong"],
-    "ru":  ["ru"],
-}
 
 
 def _call_api(url, timeout=10):
@@ -94,6 +61,72 @@ def _call_api(url, timeout=10):
             return json.loads(resp.read().decode("utf-8"))
     except Exception:
         return None
+
+
+# The library whose persons are checked (persons.py): the environment that library-upload is sending to (it sets
+# VAULT_API_ENV), else the one the notes' frontmatter belongs to (prod by default). Its address and its key
+# come from the library-upload skill, which reads the key from the git-ignored .env; the key is sent only to
+# that library and never printed. VAULT_API_BASE names another address by hand (sent without a key).
+def _library():
+    """-> (address, request headers, its name)."""
+    import sys
+    base = (os.environ.get("VAULT_API_BASE") or "").rstrip("/")
+    if base:
+        return base, {}, base
+    here = Path(__file__).resolve().parents[2]      # the skill's scripts/ (this is its copy), or 4-SYSTEM/
+    skill = str(here if (here / "webuddhist").is_dir() else here / "Skills" / "library-upload" / "scripts")
+    sys.path.insert(0, skill)
+    try:
+        from webuddhist import envs
+        from webuddhist.vault import FRONTMATTER_ENV
+        home = FRONTMATTER_ENV if FRONTMATTER_ENV in envs.ENVIRONMENTS else "prod"
+        env = envs.get(os.environ.get("VAULT_API_ENV") or home)
+        return env.url.rstrip("/"), env.headers(), env.name
+    except (Exception, SystemExit):       # no library-upload skill in this vault: no key, so persons stay unchecked
+        return "https://library-prod.webuddhist.com", {}, "prod"
+    finally:
+        sys.path.remove(skill)
+
+
+_PERSONS_BASE, _PERSONS_HEADERS, API_NAME = _library()
+PERSONS_API = f"{_PERSONS_BASE}/v2/persons"
+
+
+class Unavailable(Exception):
+    """The library could not be asked. The message is the reason, in words for the person who runs the linter."""
+
+
+_down = None        # why the library cannot be reached at all: found out once, not once per request
+
+
+def call_api(url, timeout=10):
+    """-> the parsed answer, or None when the library has no such thing (404). Raises Unavailable."""
+    global _down
+    if _down:
+        raise Unavailable(_down)
+    own = url.startswith(_PERSONS_BASE + "/")              # the key goes to the library only
+    headers = _PERSONS_HEADERS if own else {}
+    try:
+        req = urllib.request.Request(url, headers=headers)
+        with urllib.request.urlopen(req, timeout=timeout) as resp:
+            return json.loads(resp.read().decode("utf-8"))
+    except urllib.error.HTTPError as exc:
+        if exc.code == 404:
+            return None
+        if exc.code in (401, 403):
+            _down = (f"{API_NAME} refused the API key (HTTP {exc.code})" if headers.get("X-API-Key")
+                     else f"no API key for {API_NAME} (put it in the git-ignored .env)")
+            raise Unavailable(_down) from None
+        raise Unavailable(f"{API_NAME} answered HTTP {exc.code}") from None
+    except ValueError:
+        raise Unavailable(f"{API_NAME} sent an answer that is not JSON") from None
+    except OSError as exc:                             # URLError, a timeout, a dropped connection
+        reason = getattr(exc, "reason", exc)
+        _down = (f"{API_NAME} did not answer within {timeout} s" if isinstance(reason, TimeoutError)
+                 else f"no connection to {API_NAME} ({reason})")
+        raise Unavailable(_down) from None
+    except http.client.HTTPException as exc:
+        raise Unavailable(f"{API_NAME} broke off its answer ({type(exc).__name__})") from None
 
 
 def _write_languages_file(name_map: dict, code_map: dict):

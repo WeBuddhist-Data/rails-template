@@ -11,8 +11,8 @@ Forked from `linter-root-text`. The differences: the file must be `file_type: co
    - sets `commentary_of` from that file's `text_id`, if not already set (warning if it has none)
    - copies its `category_id` when the commentary has none
 3. Validates the text metadata, the edition body and the table of contents (see [Rules](#rules))
-4. Adds each author that has a `[bdrc:ID]` or `[op:ID]` tag to `contributions`. Names are never looked up: anyone without an id is left out with a warning
-5. Writes `output/<stem>.lint.json` on success, or `output/<stem>.lint.errors.json` on failure
+4. Adds each author that has a `[bdrc:ID]` or `[op:ID]` tag to `contributions`. Names are never looked up: anyone without an id is left out with a warning. An id is checked: `../linter-root-text/README.md`, "Persons"
+5. Writes `4-SYSTEM/scripts/linter-commentary/output/<stem>.lint.json` on success, or `<stem>.lint.errors.json` there on failure
 6. Patches the source file's frontmatter in place: `language` (code → name), `lang_tag` (set from `language`), and `commentary_of` / `category_id` when they were filled in and are missing from the file
 
 > The linter edits the source file (step 6). Run it on a copy, or commit first, if the file must not change.
@@ -32,7 +32,7 @@ Edition and TOC rules are the same: `source` or `source_url` (an http/https URL)
 ## Output
 
 ```
-output/
+4-SYSTEM/scripts/linter-commentary/output/
   <stem>.lint.json          # success: text_input payload (with commentary_of)
   <stem>.lint.errors.json   # failure: errors, notes, warnings, resolved payload
 ```
@@ -44,7 +44,7 @@ output/
 | `lint_text_input.py` | Entry point — resolves `root_text`, runs validation, writes output, patches the source |
 | `build.py` | Builds the `text_input` payload |
 | `validate.py` | Validation rules (commentary-specific) |
-| `lookup.py` | Person lookups via the persons API / BDRC — no longer used |
+| `persons.py` | Checks that the persons named by an id exist (the same file sits in `linter-root-text`: change one, copy it to the other) |
 | `constants.py` | API endpoints, allowed values, field lists |
 | `languages.py` | Language codes/names, refreshed from the API on each run |
 | `requirements.txt` | Python dependencies |
@@ -55,7 +55,7 @@ output/
 pip install -r requirements.txt
 ```
 
-Python 3.8+. Network access is only used to refresh the language list.
+Python 3.8+. Network access is used to refresh the language list and to check that persons exist (rules, and where the key comes from: `../linter-root-text/README.md`, "Persons").
 
 ## How to run
 

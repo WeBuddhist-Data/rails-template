@@ -1,13 +1,19 @@
 from __future__ import annotations
 
 import json
+import os
 from datetime import datetime, timezone
 from pathlib import Path
 
 from constants import SCHEMA_FIELDS, LANG_TAG_MAP, LANGUAGE_VALUES
+from persons import check_persons
 from validate import validate_text_input, resolve_language
 
-OUTPUT_DIR = Path(__file__).parent / "output"
+# The vault: $VAULT_ROOT, else the folder that holds the 4-SYSTEM this file is in. The tool is kept twice, here in
+# 4-SYSTEM/scripts/ and as an identical copy in the library-upload skill; both write to 4-SYSTEM/scripts/<tool>/output/.
+VAULT = Path(os.environ["VAULT_ROOT"]).resolve() if os.environ.get("VAULT_ROOT") else next(
+    (d.parent for d in Path(__file__).resolve().parents if d.name == "4-SYSTEM"), Path.cwd())
+OUTPUT_DIR = VAULT / "4-SYSTEM" / "scripts" / Path(__file__).resolve().parent.name / "output"
 
 _WYLIE_RE = __import__('re').compile(r"'[a-zA-Z]")
 
@@ -17,7 +23,7 @@ def _relative_source(path):
     name only: the output is committed, so it must never hold a path of someone's computer."""
     resolved = Path(path).resolve()
     try:
-        return resolved.relative_to(Path(__file__).resolve().parents[3]).as_posix()
+        return resolved.relative_to(VAULT.resolve()).as_posix()
     except ValueError:
         return resolved.name
 
@@ -216,6 +222,7 @@ def write_output(path, doc_info, items):
     person_warnings = built.pop("_person_warnings", [])
     resolved_author = built.pop("_resolved_author", None)
 
+    items.extend(check_persons(built.get("contributions")))
     if not built.get("alt_titles"):
         items.append(("WARN", "alt_titles: missing — ignored for now"))
 
@@ -259,6 +266,7 @@ def write_edition_output(path, doc_info, items):
     person_warnings = built.pop("_person_warnings", [])
     resolved_author = built.pop("_resolved_author", None)
 
+    items.extend(check_persons(built.get("contributions")))
     if not built.get("alt_titles"):
         items.append(("WARN", "alt_titles: missing — ignored for now"))
 

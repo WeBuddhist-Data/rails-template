@@ -34,11 +34,11 @@ from pathlib import Path
 
 import yaml
 
-# A vault script: the vault is the folder this file sits in (4-SYSTEM/scripts/linter-audio/),
-# or $VAULT_ROOT. Folders default to the rails layout; a vault that differs sets them in
+# The vault: $VAULT_ROOT, else the folder that holds the 4-SYSTEM this file is in.
+# Folders default to the rails layout; a vault that differs sets them in
 # 4-SYSTEM/library-upload.json ("folders": {"audio": …, "text": …}), the file library-upload reads too.
-VAULT = Path(os.environ["VAULT_ROOT"]).resolve() if os.environ.get("VAULT_ROOT") \
-    else Path(__file__).resolve().parents[3]
+VAULT = Path(os.environ["VAULT_ROOT"]).resolve() if os.environ.get("VAULT_ROOT") else next(
+    (d.parent for d in Path(__file__).resolve().parents if d.name == "4-SYSTEM"), Path.cwd())
 _FOLDERS = {"audio": "1-SOURCES/Audio", "text": "1-SOURCES/Text"}
 _CONFIG = VAULT / "4-SYSTEM" / "library-upload.json"
 if _CONFIG.is_file():

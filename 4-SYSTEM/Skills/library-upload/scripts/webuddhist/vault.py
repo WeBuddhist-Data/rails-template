@@ -21,8 +21,9 @@ stays the same in every vault:
                    environment live only in the ledgers.
   LEDGERS          4-SYSTEM/ledgers/<env>/ — git-ignored, outside the skill folder
                    (a re-install replaces the skill folder; the ledgers must survive)
-  TOOLS            the vault's shared linters and parsers (linter-root-text,
-                   parser-root-text, linter-commentary, parser-commentary, linter-audio)
+  TOOLS            the linters and parsers (linter-root-text, parser-root-text, linter-commentary,
+                   parser-commentary, linter-audio): this skill's own generic copy in scripts/tools/,
+                   or the vault's own ones when `tools` names their folder (4-SYSTEM/scripts)
 """
 from __future__ import annotations
 
@@ -65,7 +66,17 @@ def folders(kind) -> list:
 
 FRONTMATTER_ENV = CONFIG.get("frontmatter_env", "prod")
 LEDGERS = VAULT / "4-SYSTEM" / "ledgers"
-TOOLS = VAULT / CONFIG.get("tools", "4-SYSTEM/scripts")
+OWN_TOOLS = Path(__file__).resolve().parents[1] / "tools"
+VAULT_TOOLS = VAULT / "4-SYSTEM" / "scripts"
+TOOLS = VAULT / CONFIG["tools"] if CONFIG.get("tools") else OWN_TOOLS
+
+
+def output_of(tool: str) -> Path:
+    """The folder a linter or parser writes to: 4-SYSTEM/scripts/<tool>/output/, also for this skill's copy
+    (a re-install replaces the skill folder; the output must survive)."""
+    return (VAULT_TOOLS if TOOLS == OWN_TOOLS else TOOLS) / tool / "output"
+
+
 REPORTS = VAULT / "4-SYSTEM" / "reports"
 
 

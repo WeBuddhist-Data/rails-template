@@ -12,7 +12,7 @@ Run from the vault root. Kinds (default folders; override in 4-SYSTEM/library-up
   transliteration  1-SOURCES/Transliteration  phonetics etc.: an edition of the root's text, segment by
                segment by block id (only where the API has transliterations). Two note formats:
                file_type transliteration (webuddhist/transliteration.py): status, push, update
-               (content, yigchungs, durchens, footnotes, confirm), delete --only edition, verify;
+               (content, yigchungs, durchens, footnotes, confirm), replace, delete --only edition, verify;
                file_type edition + lang_tag bo-phonetics[-zh] (webuddhist/translit.py): status,
                push (edition, yigchungs), replace, verify
 
@@ -28,7 +28,7 @@ Commands:
            alignments re-sent through the map -> annotations again; refused for a linked text
            unless --dev. Sending needs --map or --no-map: ask the person whether the old -> new
            segment id map is needed (each old segment maps to at most one new one).
-           transliteration (file_type edition notes): the same, then confirmed as matching the root (--dev).
+           transliteration: the same, in the same edition; file_type edition notes are also confirmed (--dev).
   delete   transliteration --only edition, with --dev: save the edition, then delete
            it, so that its root can be re-segmented; `push` creates it again and writes the id maps.
            audio: the file changed -> new recording on the same audio, old one deleted, cues again.
@@ -85,7 +85,7 @@ ONLY = {
 ONLY[("transliteration", "delete")] = (("edition",), ())     # only so that the root can be re-segmented
 for _k in TEXT_KINDS:
     _push = ("text", "edition", *ANN) + (("alignment",) if _k != "text" else ())
-    ONLY[(_k, "push")] = (_push, _push)
+    ONLY[(_k, "push")] = (_push + ("forget",), _push)   # forget: only with --confirm-forget-gone
     ONLY[(_k, "update")] = (("details", "content", *ANN, "ids"), ("details", "content", *ANN, "ids"))
     ONLY[(_k, "delete")] = ((*ANN, "tags") + (("alignment",) if _k != "text" else ()), ())
 
@@ -107,7 +107,7 @@ def api_has(client, path):
     Each environment runs a different build (dev: the dev branch, testing: main, prod: the last
     tagged release), so an endpoint can exist on one and not yet on another."""
     try:
-        spec = client.get("/openapi.json")
+        spec = client.spec()
     except ApiError:
         return None
     return path in (spec or {}).get("paths", {})
@@ -145,9 +145,6 @@ def check_transliteration(a):
         asked = {x.strip() for v in a.only or [] for x in v.split(",") if x.strip()}
         if asked & {"durchens", "footnotes"}:
             raise SystemExit("transliteration notes with file_type edition: --only edition, yigchungs")
-    elif a.command == "replace":
-        raise SystemExit("transliteration replace: not supported for file_type transliteration (no "
-                         "re-segmentation yet; annotations are synced with `update --only <kind>`)")
     return fmt
 
 
@@ -211,6 +208,9 @@ def main(argv=None):
     ap.add_argument("--confirm", help="repeat the environment's name to write to a protected one (prod)")
     ap.add_argument("--confirm-remove-tags", action="store_true",
                     help="delete --only tags: the person has read the warning and confirmed removing the tags")
+    ap.add_argument("--confirm-forget-gone", action="store_true",
+                    help="push: the person approved clearing the recorded ids of a text deleted on the server "
+                         "(state gone), so it is created again")
     ap.add_argument("--report", nargs="?", const="", metavar="FILE",
                     help="write a Markdown report (default: 4-SYSTEM/reports/<env>/<kind>-<command>.md)")
     a = ap.parse_args(argv)
@@ -254,23 +254,32 @@ def main(argv=None):
             raise SystemExit("Refused: removing tags needs the person's confirmation. Show them the plan "
                              "(run without --yes) and this warning; only after they confirm, add "
                              "--confirm-remove-tags.")
+    if a.confirm_forget_gone and (a.command != "push" or a.kind == "audio"):
+        raise SystemExit("--confirm-forget-gone goes only with `text|translation|commentary push`")
+    if a.command == "push" and "forget" in only and not a.confirm_forget_gone:
+        raise SystemExit("--only forget clears the ids of a text deleted on the server: ask the person, and "
+                         "add --confirm-forget-gone only after they approve")
     run_info ="library.py " + " ".join(sys.argv[1:] if argv is None else argv)
+    client = Client(env)
+    try:
+        print(f"{env.name} runs API {client.routes.version}")
+    except ApiError as exc:
+        raise SystemExit(str(exc)) from None
     sections, outcome = [], None
     sending = a.command in WRITE and a.yes
 
     if a.kind == "audio":
-        if api_has(Client(env), "/v2/audios/{audio_id}") is False:
+        if api_has(client, "/v2/audios/{audio_id}") is False:
             raise SystemExit(f"{env.name} has no audio endpoints yet: it runs a build from before audio "
                              f"(see {env.url}/__/health). Audio goes to the environments that have it "
                              "(dev, testing) until a release with it is tagged for prod.")
         from webuddhist import audio as A
         if a.audio_dir:
             A.an.set_files_root(a.audio_dir)
-        ctx = A.Ctx(env=env, client=Client(env), ledger=Ledger(env.name, "audio"))
+        ctx = A.Ctx(env=env, client=client, ledger=Ledger(env.name, "audio"))
         states = A.assess_all(a.paths, ctx, artist_op=a.artist_op)
         mod, fix = A, A.FIX
     elif a.kind == "transliteration":
-        client = Client(env)
         if api_has(client, "/v2/editions/{edition_id}/transliterations") is False:
             raise SystemExit(f"{env.name} has no transliteration editions yet: it runs a build from before them "
                              f"(see {env.url}/__/health). They go to the environments that have them.")
@@ -286,13 +295,14 @@ def main(argv=None):
             from webuddhist import transliteration as TL
             ctx = TL.Ctx(env=env, client=client, ledger=Ledger(env.name, "transliterations"),
                          roots=Ledger(env.name, "texts"), edition_fields=TL.edition_fields(client),
-                         no_segmentation=a.no_segmentation, dev=a.dev)
+                         no_segmentation=a.no_segmentation, dev=a.dev, seg_map=a.seg_map)
             states = TL.assess_all(a.paths, ctx, keep_edits=sending)
             mod, fix = TL, TL.FIX
     else:
         from webuddhist import text as T
-        ctx = T.Ctx(env=env, client=Client(env), ledger=Ledger(env.name, "texts"), dev=a.dev,
-                    full_replace=a.full_replace, seg_map=a.seg_map, no_segmentation=a.no_segmentation)
+        ctx = T.Ctx(env=env, client=client, ledger=Ledger(env.name, "texts"), dev=a.dev,
+                    full_replace=a.full_replace, seg_map=a.seg_map, confirm_forget=a.confirm_forget_gone,
+                    no_segmentation=a.no_segmentation)
         states = T.assess_all(a.kind, a.paths, ctx, keep_edits=sending)
         mod, fix = T, T.FIX
 

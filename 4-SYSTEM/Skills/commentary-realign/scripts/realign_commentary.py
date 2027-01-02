@@ -65,12 +65,22 @@ LIVE_ID_KEYS = ("text_id", "edition_id", "toc_id", "aligned_to_edition_id")
 
 
 def load_parser():
-    for base in [VAULT / "4-SYSTEM" / "scripts", *SKILL_DIR.parents[:4]]:
+    upload = VAULT / "4-SYSTEM" / "Skills" / "library-upload" / "scripts"
+    bases = [VAULT / "4-SYSTEM" / "scripts", *SKILL_DIR.parents[:4]]
+    sys.path.insert(0, str(upload))
+    try:                                  # the parser library-upload uses, when the vault has that skill
+        from webuddhist.vault import TOOLS
+        bases.insert(0, TOOLS)
+    except (Exception, SystemExit):
+        pass
+    finally:
+        sys.path.remove(str(upload))
+    for base in bases:
         for p in sorted(base.rglob("parser-commentary/parser.py")):
             sys.path.insert(0, str(p.parent))
             import parser as parser_commentary  # noqa: E402
             return parser_commentary
-    sys.exit("could not find parser-commentary/parser.py under 4-SYSTEM/scripts/")
+    sys.exit("could not find parser-commentary/parser.py: this vault needs the library-upload skill")
 
 
 def nfc(s):

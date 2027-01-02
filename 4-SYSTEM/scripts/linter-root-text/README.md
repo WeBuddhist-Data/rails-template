@@ -12,8 +12,8 @@ Use it for root texts, editions and translations. Commentaries have their own li
    - copies its `category_id` when the translation has none
 3. Validates the text metadata (see [Rules](#rules))
 4. For `file_type` `root-text`, `edition` or `translation`, also validates the edition body and the table of contents. For `file_type: transliteration` see [Transliterations](#transliterations). Other file types get the metadata check only
-5. Adds each author/translator that has a `[bdrc:ID]` or `[op:ID]` tag to `contributions`. Names are never looked up: anyone without an id is left out with a warning
-6. Writes `output/<stem>.lint.json` on success, or `output/<stem>.lint.errors.json` on failure
+5. Adds each author/translator that has a `[bdrc:ID]` or `[op:ID]` tag to `contributions`. Names are never looked up: anyone without an id is left out with a warning. An id is checked: see [Persons](#persons)
+6. Writes `4-SYSTEM/scripts/linter-root-text/output/<stem>.lint.json` on success, or `<stem>.lint.errors.json` there on failure
 7. Patches the source file's frontmatter in place: `language` (code → name) and `lang_tag` (set from `language`)
 
 > The linter edits the source file (step 7). Run it on a copy, or commit first, if the file must not change.
@@ -93,6 +93,15 @@ alt_titles:
 - **Every language key is checked against the language list from the API** (`/v2/languages`, the same list used for `language` and `lang_tag`). A key that is not a known code — `bod` instead of `bo`, `english` instead of `en` — is an error naming the field, the bad key and the valid codes. A script-suffixed key is checked on its base (`sa-x-iast` → `sa`). If the API cannot be reached, the run says so and falls back to the cached list in `languages.py`, which may not know a recently added code
 - Tibetan titles written in Wylie (e.g. `kun dpal spyod 'jug`) are converted to Unicode (needs `pyewts`)
 
+## Persons
+
+Each author or translator with an id is looked up in the library that `library-upload` is sending to, or prod when the linter is run alone (the key is read from the git-ignored `.env`): `[bdrc:P1583]` by its BDRC id, `[op:…]` by the library's own id.
+
+- **Found:** an INFO names them.
+- **Not there:** an ERROR, because the library refuses a text that names an unknown person. Fix the id, or add the person to that library first. Each library has its own persons, so one can be on prod and not on dev.
+- **The library could not be asked** (no API key, no connection, no answer within 10 seconds …): a WARN with the reason, never an ERROR.
+- **An AI contributor** (`Rails [op:…]`, or an `[op:…]` with no name before it) is sent with type `ai`, but has a record among the persons too, so its id is checked the same way. A wrong id, or `Rails` without one, is an ERROR: the library would not refuse it, but add a second AI under that id.
+
 ## Transliterations
 
 `file_type: transliteration` is the root text written in another script (phonetics, romanisation, Sanskrit in Tibetan script …). It is an edition of the root text, matched to it segment by segment through the block IDs, so it has no text-level fields of its own (title, category, license and tags are the root text's). Checked in `transliteration.py`:
@@ -118,7 +127,7 @@ source: https://example.org
 ## Output
 
 ```
-output/
+4-SYSTEM/scripts/linter-root-text/output/
   <stem>.lint.json          # success: text_input payload, notes, warnings
   <stem>.lint.errors.json   # failure: errors, notes, warnings, resolved payload
 ```
@@ -133,7 +142,7 @@ The `text_input` block is what gets submitted to the API to create the text.
 | `build.py` | Builds the `text_input` payload |
 | `validate.py` | Validation rules |
 | `transliteration.py` | Rules for `file_type: transliteration` (script, transliteration_of, block IDs against the root) |
-| `lookup.py` | Person lookups via the persons API / BDRC — no longer used |
+| `persons.py` | Checks that the persons named by an id exist (the same file sits in `linter-commentary`: change one, copy it to the other) |
 | `constants.py` | API endpoints, allowed values, field lists |
 | `languages.py` | Language codes/names, refreshed from the API on each run |
 | `requirements.txt` | Python dependencies |
@@ -144,7 +153,7 @@ The `text_input` block is what gets submitted to the API to create the text.
 pip install -r requirements.txt
 ```
 
-Python 3.8+. Network access is only used to refresh the language list; without it the linter uses the saved `languages.py`.
+Python 3.8+. Network access is used to refresh the language list and to check that persons exist. Without it the linter uses the saved `languages.py`, leaves the persons unchecked, and says why in a warning.
 
 ## How to run
 

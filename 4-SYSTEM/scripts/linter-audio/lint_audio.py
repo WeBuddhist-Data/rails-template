@@ -38,7 +38,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 import audio_note as an  # noqa: E402
 
 HERE = Path(__file__).resolve().parent
-OUTPUT_DIR = HERE / "output"      # next to the tool, like the text linters' and parsers' output
+OUTPUT_DIR = an.VAULT / "4-SYSTEM" / "scripts" / HERE.name / "output"      # also for library-upload's copy of this tool
 
 # --live on its own (CLI, otr_to_mapping.py): the library's environments and the .env variable
 # holding each one's key. library-upload passes its own client instead (lint(..., fetch=…)).
@@ -57,7 +57,7 @@ DURATION_SLACK_MS = 500          # a cue may end this much after the recorded du
 SHORT_CUE_MS = 1000              # a cue shorter than this is suspicious
 
 try:                              # the language list the root-text linter keeps fresh
-    sys.path.insert(0, str(an.VAULT / "4-SYSTEM" / "scripts" / "linter-root-text"))   # the vault's shared linter
+    sys.path.insert(0, str(HERE.parent / "linter-root-text"))
     from languages import LANGUAGE_VALUES  # type: ignore
 except Exception:                 # noqa: BLE001
     LANGUAGE_VALUES = frozenset({"bo", "en", "zh", "sa", "pi", "lzh", "mn", "ja", "fr", "hi", "ne", "ru", "th", "vi"})

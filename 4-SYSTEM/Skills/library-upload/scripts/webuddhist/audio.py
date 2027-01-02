@@ -33,11 +33,10 @@ from .api import ApiError, items
 from .plan import NotePlan, Step
 from .vault import LEDGERS, TOOLS, VAULT
 
-# The vault's own audio linter (4-SYSTEM/scripts/linter-audio), like the text linters and
-# parsers: the skill runs it, it does not carry a copy.
+# The audio linter, from the same place as the text linters and parsers.
 _LINTER = TOOLS / "linter-audio"
 if not (_LINTER / "lint_audio.py").is_file():
-    raise SystemExit(f"no audio linter at {_LINTER}: copy 4-SYSTEM/scripts/linter-audio/ from rails-template")
+    raise SystemExit(f"no audio linter at {_LINTER}: copy the whole library-upload skill from rails-template again")
 sys.path.insert(0, str(_LINTER))
 import audio_note as an  # noqa: E402
 import lint_audio as la  # noqa: E402

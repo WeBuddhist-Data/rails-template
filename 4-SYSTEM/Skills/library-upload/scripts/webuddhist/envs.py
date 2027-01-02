@@ -79,6 +79,21 @@ for _name, _e in CONFIG.get("environments", {}).items():
                               key_var=_e.get("key_var"), key_dotenv=tuple(_e.get("key_dotenv", ())))
 
 
+def _at(url: str) -> Env | None:
+    """The environment at this address (library.webuddhist.com is dev), or None."""
+    url = url.rstrip("/")
+    if url == "https://library.webuddhist.com":
+        return ENVIRONMENTS["dev"]
+    return next((e for e in ENVIRONMENTS.values() if e.url.rstrip("/") == url), None)
+
+
+def key_for(url: str) -> str | None:
+    """The key of the environment at this address (library.webuddhist.com is dev), for the scripts that take an
+    address instead of an environment name. None for an address that is not one of them: no key is sent there."""
+    env = _at(url)
+    return env.api_key() if env else None
+
+
 def get(name: str) -> Env:
     try:
         return ENVIRONMENTS[name]

@@ -31,6 +31,7 @@ the root. States (a note can have several):
   link-differs         translation_of / commentary_of points elsewhere; settable only at creation
   edition-missing      the text exists but has no edition: an upload stopped after creating it
   unfinished-unclear   an empty text with this title exists, but it cannot be tied to the note for certain
+  title-taken          no ids recorded, and a text with editions already has this title in this language
   edition-mismatch     the recorded edition is not one of the text's editions
   gone                 an id is recorded but the environment does not have it
   blocked              the vault's linter or parser refused the note (reason quoted)
@@ -91,17 +92,20 @@ FIX = {
     "link-differs": "cannot be patched (set only at creation): ask a developer",
     "edition-missing": "push (adds the missing edition to that text; no second text is made)",
     "unfinished-unclear": "check by hand: never push, it could make a second copy",
-    "edition-mismatch": "check by hand (verify)", "gone": "check by hand (verify)", "blocked": "fix the note",
+    "edition-mismatch": "check by hand (verify)", "blocked": "fix the note",
+    "gone": "check by hand (verify); if the text was deleted on the server on purpose: push shows the dead ids, "
+            "and after the person approves, push --confirm-forget-gone clears them and creates the text again",
     "ids-stale": "update --only ids",
     "segmentation-missing": "pushed without segments (--no-segmentation); the segments, table of contents, "
                             "annotations and alignment are a later step",
     "tags-extra": "delete --only tags (ask first: a tag may have been attached outside the vault on purpose)",
+    "title-taken": "check by hand: another text holds this title in this language (verify)",
 }
 for _a in ANNOTATIONS:
     FIX[f"{_a}-missing"] = f"push --only {_a}"
     FIX[f"{_a}-differs"] = f"update --only {_a}"
     FIX[f"{_a}-extra"] = f"delete --only {_a} (ask first)"
-NO_WRITE = ("blocked", "gone", "edition-mismatch", "link-differs", "unfinished-unclear")
+NO_WRITE = ("blocked", "gone", "edition-mismatch", "link-differs", "title-taken", "unfinished-unclear")
 
 
 # ------------------------------------------------------------------ items
@@ -131,6 +135,7 @@ class Item:
     live_ann: dict = field(default_factory=dict)
     ops: list | None = None
     stale_fm: dict = field(default_factory=dict)  # frontmatter key -> (id there, id on the server now)
+    dead_ids: dict = field(default_factory=dict)  # recorded ids whose text the server no longer has (404)
 
     @property
     def link(self):
@@ -247,38 +252,17 @@ class Ctx:
     full_replace: bool = False   # developer: re-segment every named note, even when in-place patching would do
     seg_map: bool | None = None  # replace: the person said the old -> new segment id map is needed (True) or not
     unsupported: set = field(default_factory=set)   # annotation kinds this environment's API lacks
+    confirm_forget: bool = False  # push: the person approved clearing the ids of a text deleted on the server
     no_segmentation: bool = False  # push: create the text and edition (metadata + content) without segments
 
 
 def _segments(client, eid):
-    out, off = [], 0
-    while True:
-        try:
-            page = client.get(f"/v2/editions/{eid}/segmentation/segments?limit=200&offset={off}")
-        except ApiError as exc:
-            if off == 0 and exc.status == 404:   # an edition pushed with --no-segmentation has none
-                return []
-            raise
-        out += page.get("items", [])
-        if not page.get("has_more") or not page.get("items"):
-            return out
-        off += len(page["items"])
+    """The edition's live segments; [] when it has no segmentation (a replace stopped after its DELETE)."""
+    return client.routes.segments(eid)
 
 
 def _pairs(client, src, tgt):
-    out, off = [], 0
-    while True:
-        try:
-            page = client.get(f"/v2/editions/{src}/alignments/{tgt}?limit=200&offset={off}")
-        except ApiError as exc:
-            if exc.status in (404, 422):
-                return []
-            raise
-        got = items(page)
-        out += [(str(x["source_segment"]["reference"]), str(x["target_segment"]["reference"])) for x in got]
-        if not (isinstance(page, dict) and page.get("has_more")) or not got:
-            return out
-        off += len(got)
+    return client.routes.pairs(src, tgt)
 
 
 def _ids_on_env(ctx, key, path):
@@ -298,7 +282,8 @@ def _ids_on_env(ctx, key, path):
 def _find_unfinished(it: Item, ctx: Ctx):
     """Look for a text this note created without hearing back (POST /v2/texts can time out after the
     server has made the text). Only a text with exactly the note's title, language, root and details
-    and with no edition is taken up; anything less certain is flagged and never written to."""
+    and with no edition is taken up; anything less certain is flagged and never written to. A text that has
+    editions and this title is `title-taken`: nothing is created beside it."""
     want = it.p.get("text") or {}
     lang = want.get("language")
     title = (want.get("title") or {}).get(lang)
@@ -313,11 +298,15 @@ def _find_unfinished(it: Item, ctx: Ctx):
         if not (isinstance(page, dict) and page.get("has_more")) or not got:
             break
         off += len(got)
-    empty = []
+    empty, taken = [], []
     for tid in dict.fromkeys(ids):
         live = c.get_or_none(f"/v2/texts/{tid}")
-        if live is not None and not live.get("editions"):
-            empty.append(live)
+        if live is not None:
+            (taken if live.get("editions") else empty).append(live)
+    if taken:
+        it.flags["title-taken"] = "; ".join(f"text {t['id']} on {ctx.env.name} holds this title and has editions "
+                                            f"{t['editions']}" for t in taken) + ": not created twice"
+        return
     if not empty:
         return
     listed = ", ".join(t["id"] for t in empty)
@@ -536,6 +525,7 @@ def _extra_tags(it: Item) -> list:
 
 
 def _details_diff(it: Item) -> dict:
+    """The fields of the note that the text on the library does not have, as an update sends them."""
     live, want = it.live_text or {}, it.p.get("text") or {}
     out = {}
     for k, v in want.items():
@@ -649,7 +639,7 @@ def _make_pairs(it: Item, ctx: Ctx):
 
 def _classify(it: Item, ctx: Ctx):
     f = it.flags
-    if "blocked" in f or "gone" in f or "unfinished-unclear" in f:
+    if "blocked" in f or "gone" in f or "unfinished-unclear" in f or "title-taken" in f:
         return
     if it.kind in LINKED_KINDS:
         if not it.root_ids:
@@ -665,10 +655,16 @@ def _classify(it: Item, ctx: Ctx):
             it.ids = {}
         else:
             f["gone"] = f"text {it.text_id} is recorded ({it.id_source}) but not on {ctx.env.name}"
+            it.dead_ids = dict(it.ids)        # the server answered: no such text (not a read error)
         return
     if it.link_field and it.live_text.get(it.link_field) != it.root_ids[0]:
         f["link-differs"] = f"{it.link_field} is {it.live_text.get(it.link_field)}, the root is {it.root_ids[0]}"
     if not it.edition_id and not it.live_text.get("editions"):
+        diff = _details_diff(it) if it.id_source != "search" else {}      # a text found by search was compared already
+        if diff:
+            f["edition-mismatch"] = (f"text {it.text_id} has no edition, and its details differ from the note: "
+                                     + ", ".join(diff))
+            return
         how = "found by its title" if it.id_source == "search" else f"recorded in the {it.id_source}"
         f["edition-missing"] = f"text {it.text_id} ({how}) has no edition on {ctx.env.name}: its upload stopped partway"
         return
@@ -705,6 +701,27 @@ def _classify(it: Item, ctx: Ctx):
                                                     for k, (a, b) in it.stale_fm.items())
     if not f:
         f["ok"] = ""
+
+
+def _forget_dead(it, ctx):
+    """Clear the ids of a text the server no longer has (approved by the person): the ledger moves them
+    into its `deleted` history, the frontmatter drops exactly those values. Re-checks the server first."""
+    tid = it.dead_ids.get("text_id")
+    if tid and ctx.client.get_or_none(f"/v2/texts/{tid}") is not None:
+        raise ApiError(f"text {tid} is on {ctx.env.name} again: nothing cleared")
+    e = ctx.ledger.entry(it.key)
+    held = {k: e.pop(k) for k in ("text_id", "edition_id", "toc_id") if e.get(k)}
+    if held:
+        e.setdefault("deleted", []).append(dict(held, what="text gone from the server",
+                                                date=time.strftime("%Y-%m-%d")))
+    ctx.ledger.save()
+    msg = ""
+    if ctx.env.name == FRONTMATTER_ENV:
+        removed = FM.clear_ids(it.path, it.dead_ids)
+        if removed:
+            msg = f" (frontmatter: {', '.join(removed)} removed)"
+    it.ids = {}
+    return f"cleared {', '.join(held) or 'nothing in the ledger'}" + msg
 
 
 def _stale_frontmatter(it: Item, ctx: Ctx) -> dict:
@@ -756,7 +773,7 @@ def links(it: Item, ctx: Ctx) -> list:
     if t.get("commentaries"):
         out.append(f"{len(t['commentaries'])} commentar(y/ies): {', '.join(t['commentaries'][:8])}")
     if it.edition_id:
-        al = items(ctx.client.get(f"/v2/editions/{it.edition_id}/alignments"))
+        al = ctx.client.routes.alignments(it.edition_id)
         if al:
             out.append(f"{len(al)} alignment(s) with other editions")
         recs = items(ctx.client.get(f"/v2/editions/{it.edition_id}/recordings"))
@@ -907,8 +924,7 @@ def _sync_annotations(it, ctx, a):
 
 def _put_alignment(it, ctx):
     src, tgt = it.align_ends()                  # this text -> root
-    body = [{"source_segment_reference": s, "target_segment_reference": t} for s, t in it.pairs]
-    ctx.client.put(f"/v2/editions/{src}/alignments/{tgt}", {"alignments": body}, timeout=300)
+    ctx.client.routes.put_pairs(src, tgt, it.pairs)
     back = set(_pairs(ctx.client, src, tgt))
     if back != set(it.pairs):
         raise ApiError(f"alignment read back has {len(back)} pairs, {len(it.pairs)} were sent")
@@ -932,8 +948,11 @@ def _patch_content(it, ctx):
 
 
 def _reseg_delete(it, ctx):
-    ctx.client.delete(f"/v2/editions/{it.edition_id}/segmentation")
-    left = ctx.client.get_or_none(f"/v2/editions/{it.edition_id}/segmentation")
+    routes = ctx.client.routes
+    if not it.live_segs and routes.segmentation(it.edition_id) is None:
+        return "no segmentation there: already deleted by the stopped run"
+    routes.delete_segmentation(it.edition_id)
+    left = routes.segmentation(it.edition_id)
     if left and left.get("id"):
         raise ApiError(f"segmentation {left['id']} still there after DELETE")
     _record(it, ctx, resegmenting={"step": "segmentation deleted", "date": time.strftime("%Y-%m-%d")})
@@ -957,7 +976,7 @@ def _reseg_content(it, ctx):
 
 def _reseg_post(it, ctx):
     seg = it.p["edition"]["segmentation"]
-    ctx.client.post(f"/v2/editions/{it.edition_id}/segmentation", seg, timeout=300)
+    ctx.client.routes.post_segmentation(it.edition_id, seg)
     if _shape(_segments(ctx.client, it.edition_id)) != _shape(seg["segments"]):
         raise ApiError("segmentation stored, but the segments read back differ")
     e = ctx.ledger.entry(it.key)
@@ -1026,8 +1045,8 @@ def _load_map(ctx, it):
 def _live_alignments(client, eid):
     """Every alignment this edition takes part in: [{source, target, side, pairs}]."""
     out, seen = [], set()
-    for a in items(client.get(f"/v2/editions/{eid}/alignments")):
-        x, y = a.get("aligned_edition_id"), a.get("target_edition_id")
+    for a in client.routes.alignments(eid):
+        x, y = a["source"], a["target"]
         for src, tgt in ((x, y), (y, x)):
             if not src or not tgt or (src, tgt) in seen:
                 continue
@@ -1038,6 +1057,14 @@ def _live_alignments(client, eid):
                             "pairs": [list(p) for p in pairs]})
                 break
     return out
+
+
+def resend_alignment(client, a, pairs):
+    """PUT one alignment of a snapshot (_live_alignments) again with `pairs`, and read it back."""
+    client.routes.put_pairs(a["source"], a["target"], pairs)
+    back = set(_pairs(client, a["source"], a["target"]))
+    if back != set(pairs):
+        raise ApiError(f"alignment {a['source']} -> {a['target']}: {len(back)} pairs read back, {len(pairs)} sent")
 
 
 def _live_cues(client, eid):
@@ -1095,13 +1122,8 @@ def _map_alignments(it, ctx):
     after, dropped, msgs = [], [], []
     for a in doc.get("alignments_before", []):
         pairs, lost = segmap.remap_pairs([tuple(p) for p in a["pairs"]], rmap, a["side"])
-        body = [{"source_segment_reference": s, "target_segment_reference": t} for s, t in pairs]
-        if body:
-            ctx.client.put(f"/v2/editions/{a['source']}/alignments/{a['target']}", {"alignments": body}, timeout=300)
-            back = set(_pairs(ctx.client, a["source"], a["target"]))
-            if back != set(pairs):
-                raise ApiError(f"alignment {a['source']} -> {a['target']}: {len(back)} pairs read back, "
-                               f"{len(pairs)} sent")
+        if pairs:
+            resend_alignment(ctx.client, a, pairs)
         after.append({"source": a["source"], "target": a["target"], "side": a["side"],
                       "pairs": [list(p) for p in pairs]})
         dropped += [{"source": a["source"], "target": a["target"], "pair": list(p)} for p in lost]
@@ -1224,7 +1246,7 @@ def _delete_tags(it, ctx, extra):
 
 def _delete_alignment(it, ctx):
     src, tgt = it.live_ends()                   # whichever direction the environment holds
-    ctx.client.delete(f"/v2/editions/{src}/alignments/{tgt}")
+    ctx.client.routes.delete_pairs(src, tgt)
     e = ctx.ledger.entry(it.key)
     e.setdefault("deleted", []).append({"what": "alignment", "date": time.strftime("%Y-%m-%d")})
     ctx.ledger.save()
@@ -1270,11 +1292,19 @@ def plan_push(states, ctx, only):
             p.problem = f"root-not-on-env: {f['root-not-on-env']} — push the root text first"
             plans.append(p)
             continue
-        if "unfinished-unclear" in f:
+        forget = "gone" in f and bool(it.dead_ids)
+        if forget and not ctx.confirm_forget:
+            dead = ", ".join(f"{k} {v}" for k, v in it.dead_ids.items())
+            p.problem = (f"gone: {f['gone']}. The records still hold {dead}. If the text was deleted on purpose, "
+                         f"ask the person; only after they approve, add --confirm-forget-gone: push then clears "
+                         f"these ids (ledger history keeps them, frontmatter loses them) and creates the text again")
+            plans.append(p)
+            continue
+        if "title-taken" in f or "unfinished-unclear" in f:
             p.problem = _blocked(it)
             plans.append(p)
             continue
-        new = "new" in f
+        new = "new" in f or forget
         resume = "edition-missing" in f      # the text is there; everything after it is not
         want = {
             "text": new and "text" in only,
@@ -1286,12 +1316,14 @@ def plan_push(states, ctx, only):
         for a in ANNOTATIONS:
             want[a] = (a in only and bool(it.p.get(a)) and a not in ctx.unsupported
                        and (new or resume or f"{a}-missing" in f))
-        if not any(want.values()):
+        forget_only = forget and "forget" in only and not any(want.values())
+        if not any(want.values()) and not forget_only:
             continue
-        p.problem = _blocked(it) or (f"root-not-on-env: {f['root-not-on-env']}" if "root-not-on-env" in f else None)
-        if not p.problem and new and not (want["text"] and want["edition"]):
-            p.problem = "a new text needs both `text` and `edition` in --only"
-        if not p.problem and resume and not want["edition"]:
+        p.problem = (None if forget else _blocked(it)) or (f"root-not-on-env: {f['root-not-on-env']}" if "root-not-on-env" in f else None)
+        if not p.problem and new and not forget_only and not want["text"]:
+            # A text alone is fine: a later push finds it recorded with no edition and sends the rest.
+            p.problem = "a new text needs `text` in --only (the edition and the rest go to that text)"
+        if not p.problem and (new or resume) and not want["edition"] and any(v for k, v in want.items() if k != "text"):
             p.problem = "the text has no edition yet: `edition` must be in --only"
         if not p.problem and new:
             p.problem = _creation_problem(it, ctx)
@@ -1306,6 +1338,10 @@ def plan_push(states, ctx, only):
             p.problem = "the edition's references differ from the note's: re-segment first (developer)"
         if not p.problem:
             title = next(iter((it.p.get("text") or {}).get("title", {"?": it.title}).values()))
+            if forget and (want["text"] or "forget" in only):
+                dead = ", ".join(f"{k} {v}" for k, v in it.dead_ids.items())
+                p.steps.append(Step(f"FORGET {dead}  (deleted on {ctx.env.name}; approved)",
+                                    lambda it=it: _forget_dead(it, ctx)))
             if want["text"]:
                 link = f", {it.link_field} {it.root_ids[0]}" if it.link_field else ""
                 p.steps.append(Step(f"POST /v2/texts  ({title[:40]}{link})", lambda it=it: _post_text(it, ctx)))
@@ -1328,11 +1364,11 @@ def plan_push(states, ctx, only):
             if want["alignment"]:
                 if "alignment-reversed" in f:
                     rs, rt = it.live_ends()
-                    p.steps.append(Step(f"DELETE /v2/editions/{rs}/alignments/{rt}  ({len(it.live_pairs)} pairs, "
+                    p.steps.append(Step(f"DELETE {ctx.client.routes.alignment_label(rs, rt)}  ({len(it.live_pairs)} pairs, "
                                         f"reversed: root as source)",
                                         lambda it=it: _delete_alignment(it, ctx)))
                 src, tgt = it.align_ends()
-                p.steps.append(Step(f"PUT /v2/editions/{src or '<edition>'}/alignments/{tgt}  "
+                p.steps.append(Step(f"PUT {ctx.client.routes.alignment_label(src or '<edition>', tgt)}  "
                                     f"({len(it.pairs)} pairs, this text -> root)",
                                     lambda it=it: _put_alignment(it, ctx)))
         plans.append(p)
@@ -1408,11 +1444,11 @@ def plan_replace(states, ctx):
                 summary = m["summary"] if m else "no live segmentation (resuming: the saved map is used)"
                 p.steps.append(Step(f"segment map + snapshot  ({summary}; old ids and alignments saved before "
                                     f"anything is deleted)", lambda it=it: _map_snapshot(it, ctx)))
-                p.steps.append(Step(f"DELETE /v2/editions/{eid}/segmentation  ({why}){warn}",
+                p.steps.append(Step(f"DELETE {ctx.client.routes.delete_label(eid)}  ({why}){warn}",
                                     lambda it=it: _reseg_delete(it, ctx)))
                 p.steps.append(Step(f"PATCH /v2/editions/{eid}/content  (one REPLACE of the whole content, if it differs)",
                                     lambda it=it: _reseg_content(it, ctx)))
-                p.steps.append(Step(f"POST /v2/editions/{eid}/segmentation  "
+                p.steps.append(Step(f"POST {ctx.client.routes.post_label(eid)}  "
                                     f"({len(it.p['edition']['segmentation']['segments'])} segments)",
                                     lambda it=it: _reseg_post(it, ctx)))
                 p.steps.append(Step("record the new segment ids in the map (old id -> new id)"
@@ -1455,7 +1491,8 @@ def plan_delete(states, ctx, only):
             if "alignment" in only:
                 if it.kind in LINKED_KINDS and it.live_pairs:
                     src, tgt = it.live_ends()
-                    p.steps.append(Step(f"DELETE /v2/editions/{src}/alignments/{tgt}  ({len(it.live_pairs)} pairs)",
+                    p.steps.append(Step(f"DELETE {ctx.client.routes.alignment_label(src, tgt)}  "
+                                        f"({len(it.live_pairs)} pairs)",
                                         lambda it=it: _delete_alignment(it, ctx)))
             if not p.steps:
                 p.problem = f"none of {', '.join(sorted(only))} on {ctx.env.name}"

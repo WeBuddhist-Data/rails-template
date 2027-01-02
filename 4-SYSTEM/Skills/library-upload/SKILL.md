@@ -5,7 +5,7 @@ description: >
   see each note's state, upload what is missing, patch what changed in place, re-segment
   under a developer gate, and verify — for root texts, translations, commentaries (text,
   edition, table of contents, yigchungs, durchens, footnotes, alignment), transliterations
-  (an edition of the root's text) and audio (audio, recordings, cues). Payloads come from the vault's own linter and parser. Plans
+  (an edition of the root's text) and audio (audio, recordings, cues). Payloads come from the linters and parsers it carries. Plans
   are printed first; nothing is sent without explicit confirmation.
 
   Trigger this skill whenever the user wants anything published to or checked against
@@ -23,10 +23,8 @@ One tool for everything the vault sends to the library, and for checking what is
 python 4-SYSTEM/Skills/library-upload/scripts/library.py <text|translation|commentary|transliteration|audio> <command> --env <dev|testing|prod> [notes or folders] [options]
 ```
 
-Run it from the vault root. It builds every payload with the vault's **own** shared
-linters and parsers (`4-SYSTEM/scripts/linter-root-text`, `parser-root-text`,
-`linter-commentary`, `parser-commentary`, and `linter-audio` for audio — vault scripts kept
-in step with rails-template; the skill runs them and carries no copy), compares the
+Run it from the vault root. It builds every payload with its own
+generic copy of the linters and parsers (`scripts/tools/`, see **Linters and parsers** below), compares the
 result with what the chosen environment actually holds, and gives every note a state.
 Every write is printed as a plan first and sent only with `--yes`.
 
@@ -63,9 +61,8 @@ the rest of this skill.
   `/v2/audios`, and an annotation kind an environment lacks is reported as unsupported, not
   sent (Rule 9). Text, translation and commentary uploads
   send the same requests on all three (checked against each environment's OpenAPI).
-- The vault's shared linters and parsers in `4-SYSTEM/scripts/`: `linter-root-text` +
-  `parser-root-text` and `linter-commentary` + `parser-commentary` (text kinds),
-  `linter-audio` (audio). Missing ones come from rails-template's `4-SYSTEM/scripts/`.
+- Python packages for the linters and parsers, once per computer:
+  `pip install -r 4-SYSTEM/Skills/library-upload/scripts/tools/linter-root-text/requirements.txt`
 - For audio: the audio files (not in the repo; `Audio/` at the vault root, `--audio-dir` or `$AUDIO_FILES_DIR`).
 - Credentials: every environment needs its own API key, even to read. They go in the git-ignored `.env` (vault root or `4-SYSTEM/scripts/`), one line each, with exactly these variable names:
 
@@ -93,6 +90,28 @@ the rest of this skill.
   `reader_text` changes only what is sent, never the notes: `ed_note` is what readers get in place of an
   editorial note `[Ed: …]` (the segment stays), and `strip_emphasis` drops the asterisks of *emphasis*.
 
+## Linters and parsers
+
+`scripts/tools/` holds `linter-root-text` + `parser-root-text`, `linter-commentary` + `parser-commentary` and
+`linter-audio`: an exact copy of the ones in rails-template's `4-SYSTEM/scripts/`. So the skill works in any vault,
+however old its own tools are. Their output goes to `4-SYSTEM/scripts/<tool>/output/`, as it always has.
+
+- **A vault that changed its own linters or parsers** for its texts: the run prints a note naming the ones that
+  differ. Ask the person. To build payloads with the vault's own, set `"tools": "4-SYSTEM/scripts"` in
+  `4-SYSTEM/library-upload.json`.
+- **Updating this skill in an old vault:** replace the whole folder `4-SYSTEM/Skills/library-upload/` with the one from
+  rails-template. Nothing else in the vault has to change: the ids are in `4-SYSTEM/ledgers/`, outside this
+  folder. Look at `git diff` first if the vault had changed the skill itself. Then run `status` before sending.
+- **Fixing a linter or parser:** fix it in rails-template's `4-SYSTEM/scripts/`, then run
+  `python 4-SYSTEM/scripts/copy-tools.py --write` there, which renews this copy. Never edit the copy.
+
+## API version
+
+The tool works with API 2.16, which testing and prod run. On every run it reads the environment's own list of routes,
+and the first line names the version, e.g. `prod runs API 2.16`. On an environment with another version (dev runs a
+newer one) it stops before anything is sent. Report that to the person; never work around it. The routes for
+segments, alignments and transliterations are in `scripts/webuddhist/routes.py`.
+
 ## Transliterations
 
 Two note formats are supported, and `library.py` picks by the notes' `file_type`. Notes of both formats
@@ -100,9 +119,9 @@ cannot go in one run: name the notes of one.
 
 | | Format A: `file_type: edition` (phonetics) | Format B: `file_type: transliteration` |
 |---|---|---|
-| Commands | `status`, `push`, `replace`, `delete --only edition`, `verify` | `status`, `push`, `update`, `delete --only edition`, `verify` |
+| Commands | `status`, `push`, `replace`, `delete --only edition`, `verify` | `status`, `push`, `update`, `replace`, `delete --only edition`, `verify` |
 | `push --only` | `edition,yigchungs` | `edition,yigchungs,durchens,footnotes`; also `--no-segmentation` |
-| Changed content | `replace` | `update --only content` when every boundary is kept |
+| Changed content | `replace` | `update --only content` when every boundary is kept, else `replace --dev` (new segment ids, same edition id) |
 | Root changed (`stale`) | `replace` | `update --only confirm` |
 | Script and reader | from `lang_tag` | `script:` and `phonetics_for:` |
 | Segment with only an `[Ed: …]` note | left out | sent, as the `reader_text` `ed_note` text, if set |
@@ -181,7 +200,8 @@ and 5 that file is the **only** record of the old segment ids: never delete it.
 
 `transliteration` (format B; format A is described above) takes `status`, `push` (`--only edition,yigchungs,durchens,footnotes`),
 `update` (`--only content,yigchungs,durchens,footnotes,confirm`), `delete --only edition` (only to re-segment the
-root, see Transliterations) and `verify`; `replace` is refused (no re-segmentation in place yet).
+root, see Transliterations), `replace` (developer only: blocks were added, removed or cut differently; the edition
+keeps its id, every segment gets a new one, and the id map is written) and `verify`.
 
 **Text and edition without segments (`--no-segmentation`).**
 `push --only text,edition --no-segmentation` (transliteration: `--only edition`) creates the text
@@ -266,9 +286,10 @@ dev audio and recording belongs to which note** — keep a backup.
 | State | Meaning → what to do |
 |-------|----------------------|
 | `ok` | matches the note |
-| `new` | not on this environment → `push` |
-| `edition-missing` | the text is there but empty: its upload stopped partway (for example, creating it timed out) → `push`, which adds the content to that same text and makes no second one |
+| `new` | not on this environment → `push`. When the note has no ids yet, the title is looked up first, so an unfinished upload is found (`edition-missing`) and an existing text is never doubled (`title-taken`) |
+| `edition-missing` | the text is there but empty: its upload stopped partway (for example, creating it timed out) → `push`, which adds the content to that same text and makes no second one. Found by the note's recorded id, or by a text with exactly its title, language, root and details |
 | `unfinished-unclear` | an empty text has this title, but it is not certain that this note made it → stop and report; never push |
+| `title-taken` | the note has no ids, and a text that has editions already holds this title in this language → stop and report; never rename the note to get round it |
 | `details-changed` | title / alt titles / license / category / bdrc / date / authors, or tags the note has and the library lacks → `update --only details` (tags are only ever added) |
 | `content-patchable` | content edits that keep every segment boundary (the server's own span arithmetic, replayed) → `update --only content` |
 | `resegment-needed` | a split, merge or retype → `replace` (gated) |
@@ -281,14 +302,14 @@ dev audio and recording belongs to which note** — keep a backup.
 | `root-not-on-env` | push the root text to that environment first |
 | `link-differs` | `translation_of` / `commentary_of` points elsewhere; settable only at creation → stop, ask a developer |
 | `blocked` | the linter or parser refused the note (reason quoted) → fix the note, never the check |
-| `gone` / `edition-mismatch` | the server and the records disagree → stop and report. On testing (or dev) right after a refresh from prod, `gone` is expected for whatever was pushed only there; say so, and leave the ledger alone (Rule 11) |
+| `gone` / `edition-mismatch` | the server and the records disagree → stop and report. When the server answered that a recorded text does not exist (deleted on purpose, e.g. an empty text left by a stopped push), `push` refuses and names the dead ids; **ask the person**, and only after they approve add `--confirm-forget-gone`: the plan then clears those ids (the ledger keeps them under `deleted`, the frontmatter drops them) and creates the text again; `push --only forget --confirm-forget-gone` clears them and sends nothing else. A new text can also be created on its own (`push --only text`); a later `push` sends its edition and the rest to it. Never clear them by hand (Rule 11). On testing (or dev) right after a refresh from prod, `gone` is expected for whatever was pushed only there; say so, and leave the ledger alone (Rule 11) |
 | `ids-stale` | (frontmatter environment only) a frontmatter id is gone from the server and one clear successor is there — e.g. the `toc_id` after a TOC was replaced → `update --only ids`, which writes only that frontmatter line and the ledger (Rule 13) |
 
 Transliteration, format A: `new`, `ok`, `yigchungs-missing`, `root-not-on-env`, `unrecorded`, `differs`, `stale`,
 `waiting-for-root` (its edition was deleted and the root is not re-segmented yet: do that, then `push`),
 `maps-missing` (created again, but its id maps are not written yet → `push`), `unfinished`, `twin-unclear`, `gone`, `blocked`; `status` prints what to do for each.
 
-Transliteration, format B: `new`, `ok`, `content-patchable`, `resegment-needed` (ask a developer),
+Transliteration, format B: `new`, `ok`, `content-patchable`, `resegment-needed` (`replace`, developer only),
 `<annotation>-missing` / `-differs` / `-extra`, `root-not-on-env` (push the root first),
 `refs-not-in-root` (a block id names no segment of the root edition: fix the note),
 `duplicate` (the root already has a transliteration with this script and exactly this content,

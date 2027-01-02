@@ -16,7 +16,7 @@ For `file_type: transliteration` (see the linter README): no `text.json` and no 
 ## Output
 
 ```
-output/
+4-SYSTEM/scripts/parser-root-text/output/
   <stem>/                  # one folder per source file, named after it
     <stem>.text.json        # text_input payload
     <stem>.edition.json     # edition metadata, content and segments

@@ -31,7 +31,7 @@ python 4-SYSTEM/scripts/linter-audio/lint_audio.py -q               # only notes
 | `--hash` | sha256 every audio file and compare with the note (slow: ~12 GB of WAV) |
 | `--audio-dir DIR` | where the audio files are (see below) |
 | `--require-file` | a recording whose file is missing is an error, not a warning (upload mode) |
-| `--no-output` | do not write `output/` |
+| `--no-output` | do not write the output files |
 | `--report [FILE]` | write a Markdown report of which notes failed and why, then the warnings by kind (default `4-SYSTEM/audio-lint-report.md`). Notes are Obsidian links |
 
 `library.py audio <command> --env <env> --report [FILE]` writes the same report
@@ -39,7 +39,7 @@ for a status, upload or check run (default `4-SYSTEM/reports/<env>/audio-<comman
 adding each note's state, the plan or what was sent, and API failures.
 
 Exit code 1 when any note has an error. Output, per note:
-`output/<root text> — <note>.lint.json` (no errors) or `….lint.errors.json`,
+`4-SYSTEM/scripts/linter-audio/output/<root text> — <note>.lint.json` (no errors) or `….lint.errors.json`,
 holding `audio_input`, `recordings` (metadata, file, content type),
 `cue_sources`, `cues` (with `--live`), `errors`, `warnings`, `notes`. The output
 is a few KB per note: a recording's audio is never copied in, only referenced by

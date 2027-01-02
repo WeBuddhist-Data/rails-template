@@ -18,7 +18,7 @@ description: >
 
 # translation-alignment-check
 
-One deterministic script, no model calls: `4-SYSTEM/Skills/translation-alignment-check/scripts/check_translation_alignment.py`. It reads the root file and every translation with the **same parser the uploader uses** (`4-SYSTEM/Skills/translation-alignment-check/scripts/parser-root-text/parser.py`), so what it compares is exactly what would be published, and prints one table plus every failed check with the offending ids. Exit status 0 means every translation mirrors the root.
+One deterministic script, no model calls: `4-SYSTEM/Skills/translation-alignment-check/scripts/check_translation_alignment.py`. It reads the root file and every translation with the **same parser the uploader uses** (`library-upload`'s `parser-root-text`, or the vault's in `4-SYSTEM/scripts/` without that skill), so what it compares is exactly what would be published, and prints one table plus every failed check with the offending ids. Exit status 0 means every translation mirrors the root.
 
 The check exists because block-ID alignment is **identity, not similarity**: block `^7` of a translation renders block `^7` of the root, and nothing reconciles them if they drift. A single renamed or dropped id silently misaligns every pair after it, and the failure is invisible in both files read on their own — you only see it when the two are read side by side, which is what this script does.
 
